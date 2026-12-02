@@ -2,7 +2,7 @@ name: Build
 
 # Build and test on every working branch. On a release/* branch, once build and test pass, publish test packages of
 # each side the push changed:
-#   Juice.Audit.*      → <VersionPrefix>-alpha.<run> on GitHub Packages (nuget.pkg.github.com/creatorflow-io)
+#   Juice.Audit.*      → <VersionPrefix>-alpha.<run> on GitHub Packages (nuget.pkg.github.com/PavellisLabs)
 #                        (VersionPrefix in Directory.Build.props)
 #   @juice-js/audit    → <version>-alpha.<run> on npmjs, dist-tag "alpha" (npm i @juice-js/audit@alpha)
 #                        ("version" in console/projects/juice-js/audit/package.json)
@@ -49,7 +49,7 @@ jobs:
   # Juice.Audit.* and the tests (the database tests skip themselves on CI). SDK 10 builds every target framework,
   # net6.0 included; the tests run on net8.0, net9.0 and net10.0.
   dotnet:
-    uses: creatorflow-io/shared-workflows/.github/workflows/shared-build.yml@net8
+    uses: PavellisLabs/shared-workflows/.github/workflows/shared-build.yml@net8
     with:
        Stage: alpha
        Target: |
@@ -82,7 +82,7 @@ jobs:
   alpha-nuget:
     needs: [ changes, dotnet, console ]
     if: startsWith(github.ref, 'refs/heads/release/') && needs.changes.outputs.nuget == 'true'
-    uses: creatorflow-io/shared-workflows/.github/workflows/shared-pack.yml@net8
+    uses: PavellisLabs/shared-workflows/.github/workflows/shared-pack.yml@net8
     with:
        Stage: alpha
        Target: |
