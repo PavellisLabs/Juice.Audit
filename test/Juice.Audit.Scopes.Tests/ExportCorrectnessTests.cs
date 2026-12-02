@@ -97,9 +97,14 @@ namespace Juice.Audit.Scopes.Tests
 
             await PersistAsync(provider, new AccessLog("action", "user"), Data());
 
+            // The access record and the data change carried with it, each counted under its kind.
             await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("outcome", "dropped"),
-                ("reason", "unconfirmed")) == 1);
+                ("reason", "unconfirmed")) == 2);
             await worker.StopAsync(default);
+            meter.Sum("juice.audit.export.records", ("kind", "access"), ("outcome", "dropped"), ("reason", "unconfirmed"))
+                .Should().Be(1);
+            meter.Sum("juice.audit.export.records", ("kind", "data"), ("outcome", "dropped"), ("reason", "unconfirmed"))
+                .Should().Be(1);
             exporter.Calls.Should().Be(1);
         }
 
@@ -147,7 +152,7 @@ namespace Juice.Audit.Scopes.Tests
 
             await PersistAsync(provider, new AccessLog("action", "user"), Data());
 
-            await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("outcome", "exported")) == 1
+            await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("kind", "access"), ("outcome", "exported")) == 1
                 || meter.Sum("juice.audit.export.records", ("outcome", "dropped")) > 0);
             await worker.StopAsync(default);
             meter.Sum("juice.audit.export.records", ("outcome", "dropped")).Should().Be(0);

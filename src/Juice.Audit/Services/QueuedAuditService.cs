@@ -54,15 +54,21 @@ namespace Juice.Audit.Services
             try
             {
                 var result = await _services.GetRequiredService<IAuditExporter>().ExportAsync(new[] { item }, token);
-                var access = result.Results.FirstOrDefault(r => r.Id == accessLog.Id);
-                if (access?.Outcome == Commands.AuditRecordOutcome.Stored)
+                AuditRecordCount stored = default, duplicate = default;
+                foreach (var record in result.Results)
                 {
-                    _metrics.Exported(1);
+                    var one = record.Id == accessLog.Id ? new AuditRecordCount(1, 0) : new AuditRecordCount(0, 1);
+                    if (record.Outcome == Commands.AuditRecordOutcome.Stored)
+                    {
+                        stored += one;
+                    }
+                    else if (record.Outcome == Commands.AuditRecordOutcome.Duplicate)
+                    {
+                        duplicate += one;
+                    }
                 }
-                else if (access?.Outcome == Commands.AuditRecordOutcome.Duplicate)
-                {
-                    _metrics.Duplicate(1);
-                }
+                _metrics.Exported(stored);
+                _metrics.Duplicate(duplicate);
                 return result.ToOperationResult();
             }
             catch (Exception ex)

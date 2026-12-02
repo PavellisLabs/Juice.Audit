@@ -4,6 +4,7 @@
 //
 //   dotnet Juice.Audit.Collector.dll             run
 //   dotnet Juice.Audit.Collector.dll --migrate   bring the audit database to the current schema, then exit
+using Juice.EventBus.Policies;
 using Juice.Audit.AspNetCore.Extensions;
 using Juice.Audit.Collector.Host;
 using Juice.Audit.EF;
@@ -56,7 +57,17 @@ if (settings.HasBroker)
 {
     var rabbit = settings.RabbitMQ;
     builder.Services.AddMessaging(m => m.AddIdempotencyInMemory());
-    builder.Services.AddEventBus(bus => bus.AddRabbitMQ(r =>
+    // A message that can't be stored yet (the database is down) is moved by the consumer to {Queue}.retry, waits
+    // RetryDelay on {Queue}.delay, and comes back through the default exchange to this queue only, not to the other
+    // subscribers of the apps' exchange. After ParkAfter attempts it is parked on {Queue}.parking, never discarded.
+    // The main queue is declared as before: RabbitMQ refuses to redeclare a queue with other arguments.
+    builder.Services.AddEventBus(bus => bus.AddConsumerRetryPolicies(o => o.AddPolicy(new ConsumeRetryPolicyDefinition
+    {
+        Source = rabbit.Exchange,
+        DeadLetterDest = rabbit.RetryName,
+        RetryTiers = Enumerable.Repeat(CollectorRabbitMQ.RetryRoutingKey, rabbit.ParkAfter - 1).ToArray(),
+        IsParkingEnabled = true
+    })).AddRabbitMQ(r =>
     {
         r.AddConnection("rabbitmq", c =>
         {
@@ -69,7 +80,18 @@ if (settings.HasBroker)
         r.AddInfrastructureTopology("rabbitmq", t => t
             .DeclareExchange(rabbit.Exchange, "topic")
             .DeclareQueue(rabbit.Queue)
-            .BindQueue(rabbit.Queue, rabbit.Exchange, "#"));
+            .BindQueue(rabbit.Queue, rabbit.Exchange, "#")
+            .DeclareExchange(rabbit.RetryName, "topic")
+            .DeclareQueue(rabbit.DelayName, ttlMilliseconds: null, arguments: new Dictionary<string, object?>
+            {
+                ["x-message-ttl"] = (int)rabbit.RetryDelay.TotalMilliseconds,
+                ["x-dead-letter-exchange"] = "",
+                ["x-dead-letter-routing-key"] = rabbit.Queue,
+            })
+            .BindQueue(rabbit.DelayName, rabbit.RetryName, CollectorRabbitMQ.RetryRoutingKey)
+            // The consumer parks a message under "<its routing key>.parking". No TTL: it stays until moved back.
+            .DeclareQueue(rabbit.ParkingName, ttlMilliseconds: null)
+            .BindQueue(rabbit.ParkingName, rabbit.RetryName, "#.parking"));
         r.AddConsumer("audit", rabbit.Queue, "rabbitmq", c => c.SubscribeAuditDataChanges());
     }));
 }

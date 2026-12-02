@@ -24,13 +24,18 @@ namespace Juice.Audit.Tests
     [Collection(nameof(CollectorContainerTests))]
     public sealed class CollectorContainerTests : IClassFixture<CollectorContainerTests.SampleApp>
     {
-        public const string GrpcAddress = "http://127.0.0.1:7290";
-        public const string HttpAddress = "http://127.0.0.1:7291";
         public const string Container = "juice-audit-collector";
+        /// <summary>The stack's PostgreSQL, by the name compose gives it (project <c>juice-audit-collector</c>).</summary>
+        public const string Postgres = "juice-audit-collector-postgres-1";
 
-        // The compose file's own overrides, with its defaults.
+        // The compose file's own overrides, with its defaults. Set the same *_PORT variables for both when another
+        // stack holds the default ports.
         public static readonly string ApiKey = Env("AUDIT_COLLECTOR_KEY", "local-collector-key");
         public static readonly string DbPassword = Env("AUDIT_DB_PASSWORD", "audit-local");
+        public static readonly string GrpcAddress = $"http://127.0.0.1:{Env("AUDIT_GRPC_PORT", "7290")}";
+        public static readonly string HttpAddress = $"http://127.0.0.1:{Env("AUDIT_HTTP_PORT", "7291")}";
+        public static readonly string DbPort = Env("AUDIT_DB_PORT", "5442");
+        public static readonly string RabbitMQPort = Env("AUDIT_RABBITMQ_PORT", "5682");
 
         private static string Env(string name, string fallback)
             => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : fallback;
@@ -174,6 +179,36 @@ namespace Juice.Audit.Tests
             }
         }
 
+        [IgnoreOnCIFact(DisplayName = "Container: a data change the database can't take yet is retried through the delay queue, not discarded")]
+        public async Task A_database_outage_does_not_lose_data_changes_Async()
+        {
+            _app.SkipUnlessRunning();
+            // The collector's write of data changes fails as if its database were down (a missing table is an error
+            // of the database, so the message is rejected for a retry), while the app and the access records go on.
+            Sql("ALTER TABLE \"Audit\".\"DataAudit\" RENAME TO \"DataAudit_offline\"");
+            try
+            {
+                var (response, traceId) = await _app.PlaceOrderAsync();
+                response.IsSuccessStatusCode.Should().BeTrue();
+                // The read API needs the table too, so the outage is waited out rather than watched: long enough for
+                // the outbox to deliver the change and the collector to fail it a few times (the stack's RetryDelay
+                // is 2 s). Before 10.7.x the first failure discarded it.
+                await Task.Delay(TimeSpan.FromSeconds(8));
+                Sql("ALTER TABLE \"Audit\".\"DataAudit_offline\" RENAME TO \"DataAudit\"");
+
+                var trace = await EventuallyAsync(traceId, t => t.AccessLogs.Count == 1 && t.DataChanges.Count == 1,
+                    timeoutSeconds: 60);
+                trace.DataChanges.Should().ContainSingle("the change came back from the delay queue and was stored once");
+            }
+            finally
+            {
+                Sql("ALTER TABLE IF EXISTS \"Audit\".\"DataAudit_offline\" RENAME TO \"DataAudit\"");
+            }
+        }
+
+        private static void Sql(string command)
+            => Docker("exec", Postgres, "psql", "-U", "audit", "-d", "audit", "-v", "ON_ERROR_STOP=1", "-c", command);
+
         private static async Task<AuditTrace> EventuallyAsync(string traceId, Func<AuditTrace, bool> condition,
             int timeoutSeconds = 30)
         {
@@ -254,14 +289,14 @@ namespace Juice.Audit.Tests
                 env["Audit__Export__Synchronous"] = "false";
                 env["Audit__Export__MaxBatchAge"] = "00:00:00.200";
                 env["Audit__RabbitMQ__Host"] = "127.0.0.1";
-                env["Audit__RabbitMQ__Port"] = "5682";
+                env["Audit__RabbitMQ__Port"] = RabbitMQPort;
                 env["Audit__RabbitMQ__UserName"] = "guest";
                 env["Audit__RabbitMQ__Password"] = "guest";
                 // juice.audit to RabbitMQ instead of the in-process consumer.
                 env["Messaging__PublishingPolicies__Rules__0__Publishers__0__Key"] = "rabbitmq";
                 env["Measurement__DatabaseProvider"] = "PostgreSQL";
                 env["ConnectionStrings__PostgreConnection"] =
-                    $"Host=127.0.0.1;Port=5442;Database=sample;Username=audit;Password={DbPassword}";
+                    $"Host=127.0.0.1;Port={DbPort};Database=sample;Username=audit;Password={DbPassword}";
 
                 _process = Process.Start(start)!;
                 _process.OutputDataReceived += (_, e) => { lock (_output) { _output.AppendLine(e.Data); } };

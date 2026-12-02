@@ -319,6 +319,21 @@ namespace Juice.Audit.Scopes.Tests
             Records(app).Should().BeEmpty("there is no scope, so no access record");
         }
 
+        [Fact(DisplayName = "R5: a change with no scope that the outbox can't take is counted as dropped, not as carried")]
+        public async Task A_change_without_a_scope_and_no_route_is_counted_as_dropped_Async()
+        {
+            using var app = _db.BuildApp(routes: Array.Empty<PublishRoute>(), mediatorAudit: false);
+            using var meter = ListenTo(app);
+            using (var scope = app.CreateScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2));
+            }
+
+            _db.OutboxEvents().Should().BeEmpty();
+            meter.Sum("juice.audit.export.records", ("kind", "data"), ("outcome", "dropped"), ("reason", "no_scope"))
+                .Should().Be(2, "no access record exists to carry them");
+        }
+
         [Fact(DisplayName = "R5: RequireScope keeps changes made with no audit scope out, as before 10.7")]
         public async Task RequireScope_keeps_changes_without_a_scope_out_Async()
         {

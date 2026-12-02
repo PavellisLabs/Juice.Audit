@@ -15,5 +15,13 @@ namespace Juice.Audit
         /// counted. Never throws.
         /// </summary>
         ValueTask<bool> TryAppendAsync(Guid? transactionId, DataAudit entry, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// As <see cref="TryAppendAsync(Guid?, DataAudit, CancellationToken)"/>, told which DbContext made the change
+        /// (<c>AuditEvent.ContextType</c>), so only that context's outbox is looked at.
+        /// </summary>
+        ValueTask<bool> TryAppendAsync(Guid? transactionId, DataAudit entry, Type? contextType,
+            CancellationToken cancellationToken)
+            => TryAppendAsync(transactionId, entry, cancellationToken);
     }
 }

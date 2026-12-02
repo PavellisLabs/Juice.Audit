@@ -5,7 +5,8 @@ using Microsoft.Extensions.Options;
 namespace Juice.Audit.Export
 {
     /// <summary>
-    /// Counts every lost access record (<c>juice.audit.export.records{outcome=dropped}</c>) and logs the losses as one
+    /// Counts every lost access record and data change carried with one
+    /// (<c>juice.audit.export.records{outcome=dropped}</c>, by <c>kind</c>) and logs the losses as one
     /// warning per <see cref="AuditExportOptions.DropWarningInterval"/>, with the count and the reasons, so an outage
     /// that drops thousands of records doesn't flood the log (FR-027). The first drop opens a window; the warning is
     /// written when it closes, or at once by <see cref="Flush"/> (shutdown).
@@ -32,16 +33,19 @@ namespace Juice.Audit.Export
         }
 
         /// <summary>Counts <paramref name="count"/> lost records; the warning follows within the interval.</summary>
-        public void Dropped(long count, AuditDropReason reason)
+        public void Dropped(long count, AuditDropReason reason) => Dropped(new AuditRecordCount(count, 0), reason);
+
+        /// <summary>Counts lost access records and data changes, each under its kind.</summary>
+        public void Dropped(AuditRecordCount count, AuditDropReason reason)
         {
-            if (count <= 0)
+            if (count.Total <= 0)
             {
                 return;
             }
             _metrics.Dropped(count, reason);
             lock (_lock)
             {
-                _pending[reason] = _pending.TryGetValue(reason, out var sum) ? sum + count : count;
+                _pending[reason] = _pending.TryGetValue(reason, out var sum) ? sum + count.Total : count.Total;
                 if (_timer == null && !_disposed)
                 {
                     _window.Restart();

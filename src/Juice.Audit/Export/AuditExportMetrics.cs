@@ -27,7 +27,8 @@ namespace Juice.Audit.Export
             Meter.CreateObservableGauge("juice.audit.export.queue.capacity", () => _queueCapacity, "{record}",
                 "The export queue's capacity.");
             _records = Meter.CreateCounter<long>("juice.audit.export.records", "{record}",
-                "Access records by outcome: exported, duplicate or dropped (with a reason).");
+                "Records by kind (access, or data: a data change carried with an access record) and outcome: exported, "
+                + "duplicate or dropped (with a reason).");
             _retries = Meter.CreateCounter<long>("juice.audit.export.retries", "{batch}", "Export batches retried.");
             _failedBatches = Meter.CreateCounter<long>("juice.audit.export.batches.failed", "{batch}",
                 "Export calls that failed, by error.");
@@ -45,15 +46,21 @@ namespace Juice.Audit.Export
             _queueCapacity = capacity;
         }
 
-        internal void Exported(long count) => Records(count, "exported");
+        internal void Exported(AuditRecordCount count) => Records(count, "exported");
 
-        internal void Duplicate(long count) => Records(count, "duplicate");
+        internal void Duplicate(AuditRecordCount count) => Records(count, "duplicate");
 
-        internal void Dropped(long count, AuditDropReason reason)
+        internal void Dropped(AuditRecordCount count, AuditDropReason reason)
         {
-            if (count > 0)
+            if (count.Access > 0)
             {
-                _records.Add(count, new TagList { { "outcome", "dropped" }, { "reason", Tag(reason) } });
+                _records.Add(count.Access,
+                    new TagList { { "kind", "access" }, { "outcome", "dropped" }, { "reason", Tag(reason) } });
+            }
+            if (count.Data > 0)
+            {
+                _records.Add(count.Data,
+                    new TagList { { "kind", "data" }, { "outcome", "dropped" }, { "reason", Tag(reason) } });
             }
         }
 
@@ -70,11 +77,15 @@ namespace Juice.Audit.Export
         internal void BestEffort(AuditBestEffortReason reason, long count = 1)
             => _outboxEntries.Add(count, new TagList { { "outcome", "best_effort" }, { "reason", Tag(reason) } });
 
-        private void Records(long count, string outcome)
+        private void Records(AuditRecordCount count, string outcome)
         {
-            if (count > 0)
+            if (count.Access > 0)
             {
-                _records.Add(count, new TagList { { "outcome", outcome } });
+                _records.Add(count.Access, new TagList { { "kind", "access" }, { "outcome", outcome } });
+            }
+            if (count.Data > 0)
+            {
+                _records.Add(count.Data, new TagList { { "kind", "data" }, { "outcome", outcome } });
             }
         }
 
@@ -85,6 +96,7 @@ namespace Juice.Audit.Export
             AuditDropReason.Shutdown => "shutdown",
             AuditDropReason.Rejected => "rejected",
             AuditDropReason.Unconfirmed => "unconfirmed",
+            AuditDropReason.NoScope => "no_scope",
             _ => "unknown"
         };
 
@@ -101,7 +113,27 @@ namespace Juice.Audit.Export
         public void Dispose() => Meter.Dispose();
     }
 
-    /// <summary>Why an access record was lost.</summary>
+    /// <summary>A number of access records, and of the data changes carried with them.</summary>
+    public readonly record struct AuditRecordCount(long Access, long Data)
+    {
+        public long Total => Access + Data;
+
+        public static AuditRecordCount Of(IEnumerable<AuditExportItem> items)
+        {
+            long access = 0, data = 0;
+            foreach (var item in items)
+            {
+                access++;
+                data += item.BestEffortEntries.Length;
+            }
+            return new AuditRecordCount(access, data);
+        }
+
+        public static AuditRecordCount operator +(AuditRecordCount a, AuditRecordCount b)
+            => new(a.Access + b.Access, a.Data + b.Data);
+    }
+
+    /// <summary>Why an access record, or a data change carried with one, was lost.</summary>
     public enum AuditDropReason
     {
         QueueFull,
@@ -112,7 +144,12 @@ namespace Juice.Audit.Export
         /// Sent to a collector before 10.7, which may or may not have stored it
         /// (<see cref="Commands.AuditRecordOutcome.Unconfirmed"/>).
         /// </summary>
-        Unconfirmed
+        Unconfirmed,
+        /// <summary>
+        /// A data change made outside an audit scope that the outbox couldn't take: there is no access record to carry
+        /// it best effort.
+        /// </summary>
+        NoScope
     }
 
     /// <summary>Why a data change went with its access record instead of the transaction's outbox.</summary>

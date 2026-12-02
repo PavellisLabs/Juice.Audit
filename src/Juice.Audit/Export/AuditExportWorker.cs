@@ -175,7 +175,10 @@ namespace Juice.Audit.Export
                 {
                     using var scope = _scopes.CreateScope();
                     var exporter = CreateExporter(scope.ServiceProvider);
-                    var result = await exporter.ExportAsync(pending, call);
+                    // The exporter owns the call's deadline. WaitAsync only makes sure that one which ignores its token
+                    // can't keep the worker past the shutdown flush: its records are then counted as dropped. Until
+                    // then a hung exporter holds the worker, the queue fills, and what it refuses is counted.
+                    var result = await exporter.ExportAsync(pending, call).WaitAsync(call);
                     var before = pending.Count;
                     pending = Settle(pending, result);
                     progressed = pending.Count < before;
@@ -207,7 +210,7 @@ namespace Juice.Audit.Export
                 stalled = progressed ? 1 : stalled + 1;
                 if (stalled > _options.MaxRetryAttempts)
                 {
-                    _drops.Dropped(pending.Count, AuditDropReason.RetriesExhausted);
+                    _drops.Dropped(AuditRecordCount.Of(pending), AuditDropReason.RetriesExhausted);
                     if (_logger.IsEnabled(LogLevel.Debug))
                     {
                         _logger.LogDebug("Dropped {Count} audit records after {Attempts} export attempts ({Error}).",
@@ -261,7 +264,9 @@ namespace Juice.Audit.Export
                 outcomes[record.Id] = record;
             }
             var retry = new List<AuditExportItem>();
-            long exported = 0, duplicate = 0, rejected = 0, unconfirmed = 0;
+            AuditRecordCount exported = default, duplicate = default, rejected = default, unconfirmed = default;
+            var oneAccess = new AuditRecordCount(1, 0);
+            var oneData = new AuditRecordCount(0, 1);
             foreach (var item in batch)
             {
                 // A record the collector didn't answer for is retried: stored records come back as duplicates.
@@ -270,47 +275,35 @@ namespace Juice.Audit.Export
                     retry.Add(item);
                     continue;
                 }
-                var access = outcomes[item.AccessRecord.Id];
-                switch (access.Outcome)
+                // Each record by its own outcome, the access record and every data change carried with it: one the
+                // collector refused is lost whichever of the two it is.
+                foreach (var (id, one, what) in item.BestEffortEntries.Select(e => (e.Id, oneData, "data change"))
+                    .Prepend((item.AccessRecord.Id, oneAccess, "audit record")))
                 {
-                    case AuditRecordOutcome.Stored:
-                        exported++;
-                        break;
-                    case AuditRecordOutcome.Duplicate:
-                        duplicate++;
-                        break;
-                    case AuditRecordOutcome.Unconfirmed:
-                        unconfirmed++;
-                        if (_logger.IsEnabled(LogLevel.Debug))
-                        {
-                            _logger.LogDebug("Audit record {Id} may not have been stored, and is not resent: {Reason}",
-                                access.Id, access.Reason);
-                        }
-                        break;
-                    default:
-                        rejected++;
-                        if (_logger.IsEnabled(LogLevel.Debug))
-                        {
-                            _logger.LogDebug("The collector refused audit record {Id}: {Reason}", access.Id, access.Reason);
-                        }
-                        break;
-                }
-                if (access.Outcome is AuditRecordOutcome.Stored or AuditRecordOutcome.Duplicate)
-                {
-                    // The access record went in, but a data change carried with it can still be refused: it is lost
-                    // as surely as a refused access record, so it is counted the same way.
-                    foreach (var entry in item.BestEffortEntries)
+                    var record = outcomes[id];
+                    switch (record.Outcome)
                     {
-                        var data = outcomes[entry.Id];
-                        if (data.Outcome is AuditRecordOutcome.Stored or AuditRecordOutcome.Duplicate)
-                        {
-                            continue;
-                        }
-                        rejected++;
-                        if (_logger.IsEnabled(LogLevel.Debug))
-                        {
-                            _logger.LogDebug("The collector refused data change {Id}: {Reason}", data.Id, data.Reason);
-                        }
+                        case AuditRecordOutcome.Stored:
+                            exported += one;
+                            break;
+                        case AuditRecordOutcome.Duplicate:
+                            duplicate += one;
+                            break;
+                        case AuditRecordOutcome.Unconfirmed:
+                            unconfirmed += one;
+                            if (_logger.IsEnabled(LogLevel.Debug))
+                            {
+                                _logger.LogDebug("The {What} {Id} may not have been stored, and is not resent: {Reason}",
+                                    what, record.Id, record.Reason);
+                            }
+                            break;
+                        default:
+                            rejected += one;
+                            if (_logger.IsEnabled(LogLevel.Debug))
+                            {
+                                _logger.LogDebug("The collector refused {What} {Id}: {Reason}", what, record.Id, record.Reason);
+                            }
+                            break;
                     }
                 }
             }
@@ -348,15 +341,14 @@ namespace Juice.Audit.Export
             {
                 _logger.LogWarning(ex, "Flushing the audit export queue failed.");
             }
-            // Anything enqueued during the flush is lost too.
+            // Nothing reads the queue from here on: close it, so a record offered later (a hosted service that stops
+            // after this one) is refused and counted, then take what was enqueued during the flush.
+            _queue.Close();
             while (_queue.Reader.TryRead(out var late))
             {
                 pending.Enqueue(late);
             }
-            if (pending.Count > 0)
-            {
-                _drops.Dropped(pending.Count, AuditDropReason.Shutdown);
-            }
+            _drops.Dropped(AuditRecordCount.Of(pending), AuditDropReason.Shutdown);
             // The host is going away: write the drop warning now, not at the end of its interval.
             _drops.Flush();
         }

@@ -2,6 +2,8 @@
 using Juice.Audit.Commands;
 using Juice.Audit.Grpc;
 using Juice.Audit.Services;
+using Juice.MultiTenant;
+using Microsoft.Extensions.Logging;
 using GrpcBatchResult = Juice.Audit.Grpc.AuditBatchResult;
 using GrpcRecordResult = Juice.Audit.Grpc.AuditRecordResult;
 
@@ -10,9 +12,15 @@ namespace Juice.Audit.Api.Grpc.Services
     internal class AuditGrpcServer : AuditGrpcService.AuditGrpcServiceBase
     {
         private readonly IMediator _mediator;
-        public AuditGrpcServer(IMediator mediator)
+        private readonly ITenantAccessor? _tenantAccessor;
+        private readonly ILogger _logger;
+        private static int s_tenantWarned;
+
+        public AuditGrpcServer(IMediator mediator, ILogger<AuditGrpcServer> logger, ITenantAccessor? tenantAccessor = null)
         {
             _mediator = mediator;
+            _logger = logger;
+            _tenantAccessor = tenantAccessor;
         }
 
         /// <summary>
@@ -23,11 +31,35 @@ namespace Juice.Audit.Api.Grpc.Services
         {
             var reply = new GrpcBatchResult();
             var items = new List<AuditBatchItem>(request.Items.Count);
+            // The batch is meant to be written as the root tenant. A host that resolves a tenant for this call can only
+            // write that tenant's records: the others are refused here, by name, instead of failing the whole save
+            // and being retried until the app gives up on them.
+            var callTenant = _tenantAccessor?.Tenant?.Id;
             foreach (var message in request.Items)
             {
                 try
                 {
-                    items.Add(AuditMessageMapper.FromMessage(message));
+                    var item = AuditMessageMapper.FromMessage(message);
+                    if (!string.IsNullOrEmpty(callTenant) && OtherTenant(item, callTenant) is { } other)
+                    {
+                        if (Interlocked.Exchange(ref s_tenantWarned, 1) == 0)
+                        {
+                            _logger.LogWarning("Audit records of tenant {Other} were refused: this gRPC call was resolved " +
+                                "as tenant {Tenant}. Leave the audit gRPC path out of tenant resolution, so batches are " +
+                                "written as the root tenant.", other, callTenant);
+                        }
+                        foreach (var id in Ids(message))
+                        {
+                            reply.Results.Add(new GrpcRecordResult
+                            {
+                                Id = id,
+                                Outcome = GrpcRecordResult.Types.Outcome.Rejected,
+                                Reason = $"The call was resolved as tenant {callTenant}; the record is tenant {other}'s."
+                            });
+                        }
+                        continue;
+                    }
+                    items.Add(item);
                 }
                 catch (Exception ex)
                 {
@@ -50,6 +82,10 @@ namespace Juice.Audit.Api.Grpc.Services
             }
             return reply;
         }
+
+        private static string? OtherTenant(AuditBatchItem item, string tenant)
+            => item.DataAudits.Select(d => d.TenantId).Prepend(item.AccessLog?.TenantId)
+                .FirstOrDefault(t => !string.IsNullOrEmpty(t) && t != tenant);
 
         private static IEnumerable<string> Ids(AuditRequest message)
             => message.AuditEntries.Select(e => e.Id).Prepend(message.AccessLog?.Id)

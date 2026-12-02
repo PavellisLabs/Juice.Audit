@@ -68,6 +68,19 @@ namespace Juice.Audit.Scopes.Tests
             store.AccessLogs.Should().ContainSingle();
         }
 
+        [Fact(DisplayName = "A repeated id takes its first copy's outcome: not a duplicate when the first copy wasn't stored")]
+        public async Task A_repeat_is_not_a_duplicate_of_an_unstored_first_copy_Async()
+        {
+            var store = new FakeStore { FailNextSaves = 1, Failure = new TimeoutException("database down") };
+            var access = Access();
+
+            var result = await SaveAsync(store, new AuditBatchItem(access), new AuditBatchItem(access));
+
+            result.Results.Should().HaveCount(2).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Retryable,
+                "nothing was stored, so neither copy may be reported stored");
+            store.AccessLogs.Should().BeEmpty();
+        }
+
         [Fact]
         public async Task An_item_of_data_changes_alone_is_stored_Async()
         {

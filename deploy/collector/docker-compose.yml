@@ -1,6 +1,8 @@
 # The audit collector with what it needs: its PostgreSQL and the RabbitMQ the apps route juice.audit to.
 #   docker compose -f deploy/collector/docker-compose.yml up -d --build --wait
 # The end-to-end tests (test/Juice.Audit.Tests/CollectorContainerTests.cs) run the sample app against it.
+# Host ports: AUDIT_DB_PORT, AUDIT_RABBITMQ_PORT, AUDIT_RABBITMQ_UI_PORT, AUDIT_GRPC_PORT, AUDIT_HTTP_PORT, when another
+# stack holds the defaults; give the tests the same variables.
 name: juice-audit-collector
 
 services:
@@ -11,7 +13,7 @@ services:
       POSTGRES_PASSWORD: ${AUDIT_DB_PASSWORD:-audit-local}
       POSTGRES_DB: audit
     ports:
-      - "127.0.0.1:5442:5432"
+      - "127.0.0.1:${AUDIT_DB_PORT:-5442}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U audit -d audit"]
       interval: 2s
@@ -23,8 +25,8 @@ services:
   rabbitmq:
     image: rabbitmq:4.1.4-management-alpine
     ports:
-      - "127.0.0.1:5682:5672"
-      - "127.0.0.1:15682:15672"
+      - "127.0.0.1:${AUDIT_RABBITMQ_PORT:-5682}:5672"
+      - "127.0.0.1:${AUDIT_RABBITMQ_UI_PORT:-15682}:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 3s
@@ -45,13 +47,15 @@ services:
       Collector__RabbitMQ__Host: rabbitmq
       Collector__RabbitMQ__UserName: guest
       Collector__RabbitMQ__Password: guest
+      # A data change that can't be stored yet comes back after this (30 s by default); short for the tests.
+      Collector__RabbitMQ__RetryDelay: "00:00:02"
       Collector__Grpc__ApiKeys__0: ${AUDIT_COLLECTOR_KEY:-local-collector-key}
       # Open here: the ports are bound to this machine only. Behind a real network, set Collector__ReadApi__Jwt__Authority.
       Collector__ReadApi__Enabled: "true"
       Collector__ReadApi__AllowAnonymous: "true"
     ports:
-      - "127.0.0.1:7290:8080"   # gRPC (HTTP/2)
-      - "127.0.0.1:7291:8081"   # health, read API
+      - "127.0.0.1:${AUDIT_GRPC_PORT:-7290}:8080"   # gRPC (HTTP/2)
+      - "127.0.0.1:${AUDIT_HTTP_PORT:-7291}:8081"   # health, read API
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }

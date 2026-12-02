@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using Juice.Audit.Domain.DataAuditAggregate;
+using Juice.Audit.Export;
 using Juice.Domain.Events;
 using Juice.MultiTenant;
 using Microsoft.Extensions.Logging;
@@ -20,16 +21,19 @@ namespace Juice.Audit.Api.NotificationHandlers
         private readonly ILogger _logger;
         private readonly IDataChangeSink? _sink;
         private readonly ITenantAccessor? _tenantAccessor;
+        private readonly AuditDropReporter? _drops;
 
         public DataEvenNotificationtHandler(IAuditContextAccessor auditContextAccessor,
             ILogger<DataEvenNotificationtHandler<T>> logger,
             IDataChangeSink? sink = null,
-            ITenantAccessor? tenantAccessor = null)
+            ITenantAccessor? tenantAccessor = null,
+            AuditDropReporter? drops = null)
         {
             _auditContextAccessor = auditContextAccessor;
             _logger = logger;
             _sink = sink;
             _tenantAccessor = tenantAccessor;
+            _drops = drops;
         }
 
         public async ValueTask Handle(T notification, CancellationToken cancellationToken)
@@ -49,10 +53,14 @@ namespace Juice.Audit.Api.NotificationHandlers
                 {
                     var unscoped = CreateEntry(notification, auditRecord, auditRecord.User, CurrentTraceId(),
                         notification.TenantId ?? _tenantAccessor?.Tenant?.Id);
-                    if (await _sink.TryAppendAsync(notification.TransactionId, unscoped, cancellationToken))
+                    if (await _sink.TryAppendAsync(notification.TransactionId, unscoped, notification.ContextType,
+                        cancellationToken))
                     {
                         return;
                     }
+                    // The sink counted it best effort, but with no scope there is no access record to carry it:
+                    // it is lost, and counted as such.
+                    _drops?.Dropped(new AuditRecordCount(0, 1), AuditDropReason.NoScope);
                 }
                 if (_logger.IsEnabled(LogLevel.Debug))
                 {
@@ -71,7 +79,8 @@ namespace Juice.Audit.Api.NotificationHandlers
             if (_sink != null)
             {
                 // The sink takes a change only when it has a transaction, and counts why it didn't.
-                if (await _sink.TryAppendAsync(notification.TransactionId, entry, cancellationToken)
+                if (await _sink.TryAppendAsync(notification.TransactionId, entry, notification.ContextType,
+                        cancellationToken)
                     && notification.TransactionId is { } outboxTransaction)
                 {
                     auditContext.AddOutboxedPending(outboxTransaction);

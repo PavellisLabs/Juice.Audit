@@ -82,6 +82,9 @@ namespace Juice.Audit.Scopes.Tests
             }
             services.AddSingleton<AccessRecords>();
             services.AddScoped<IAuditService, RecordingAuditService>();
+            // As AddAuditPipeline registers it: the changes no access record can carry are counted as dropped.
+            services.AddSingleton<AuditExportMetrics>();
+            services.AddSingleton<AuditDropReporter>();
             if (sink)
             {
                 services.AddAuditOutbox<SampleOrderContext>(o =>

@@ -58,7 +58,11 @@ namespace Juice.Audit.Messaging.Outbox
             _app = _options.AppName ?? Assembly.GetEntryAssembly()?.GetName().Name;
         }
 
-        public async ValueTask<bool> TryAppendAsync(Guid? transactionId, DataAudit entry,
+        public ValueTask<bool> TryAppendAsync(Guid? transactionId, DataAudit entry,
+            CancellationToken cancellationToken)
+            => TryAppendAsync(transactionId, entry, null, cancellationToken);
+
+        public async ValueTask<bool> TryAppendAsync(Guid? transactionId, DataAudit entry, Type? contextType,
             CancellationToken cancellationToken)
         {
             try
@@ -71,7 +75,12 @@ namespace Juice.Audit.Messaging.Outbox
                 {
                     return BestEffort(AuditBestEffortReason.NoTransaction);
                 }
-                var binding = _bindings.FirstOrDefault(b => b.Runs(id));
+                // Told the context (core sets AuditEvent.ContextType), only its binding is asked, so the other bound
+                // contexts aren't created in the scope for nothing. Without it, every binding compares its transaction.
+                var candidates = contextType == null
+                    ? _bindings
+                    : _bindings.Where(b => b.ContextType.IsAssignableFrom(contextType));
+                var binding = candidates.FirstOrDefault(b => b.Runs(id));
                 if (binding == null)
                 {
                     if (Interlocked.Exchange(ref s_noBindingWarned, 1) == 0)

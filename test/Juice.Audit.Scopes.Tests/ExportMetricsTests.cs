@@ -184,6 +184,58 @@ namespace Juice.Audit.Scopes.Tests
                 .StartWith("Dropped 3 audit records").And.EndWith("(queue_full: 1, shutdown: 2).");
         }
 
+        [Fact(DisplayName = "A dropped access record counts the data changes it carries too, by kind")]
+        public async Task Carried_data_changes_are_counted_when_dropped_Async()
+        {
+            using var provider = Build(new ScriptedExporter(), o => o.QueueCapacity = 1);
+            using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
+            await PersistAsync(provider, Access()); // fills the queue; no worker runs
+
+            using (var scope = provider.CreateScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<IAuditService>()
+                    .PersistAuditInformationAsync(Access(), new[] { Data(), Data() }, default);
+            }
+
+            meter.Sum(Records, ("kind", "access"), ("outcome", "dropped"), ("reason", "queue_full")).Should().Be(1);
+            meter.Sum(Records, ("kind", "data"), ("outcome", "dropped"), ("reason", "queue_full")).Should().Be(2,
+                "the two data changes carried with the access record are lost with it");
+        }
+
+        [Fact(DisplayName = "A record offered after the shutdown flush is refused and counted, not lost in the queue")]
+        public async Task A_record_after_the_flush_is_counted_Async()
+        {
+            using var provider = Build(new ScriptedExporter(), _ => { });
+            using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
+            var worker = Worker(provider);
+            await worker.StartAsync(default);
+            await worker.StopAsync(default);
+
+            await PersistAsync(provider, Access());
+
+            meter.Sum(Records, ("kind", "access"), ("outcome", "dropped"), ("reason", "shutdown")).Should().Be(1);
+            provider.GetRequiredService<AuditExportQueue>().Count.Should().Be(0);
+        }
+
+        [Fact(DisplayName = "An exporter that ignores its token can't hold the shutdown flush; its records are counted")]
+        public async Task An_exporter_ignoring_its_token_does_not_hang_the_flush_Async()
+        {
+            var exporter = new ScriptedExporter { HangIgnoringToken = true };
+            using var provider = Build(exporter, o => o.ShutdownFlushTimeout = TimeSpan.FromMilliseconds(200));
+            using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
+            await PersistAsync(provider, Access());
+            var worker = Worker(provider);
+            await worker.StartAsync(default);
+            await EventuallyAsync(() => exporter.Calls > 0);
+
+            var stop = worker.StopAsync(default);
+            (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(stop,
+                "the flush gives up when its time runs out");
+            await stop;
+
+            meter.Sum(Records, ("kind", "access"), ("outcome", "dropped"), ("reason", "shutdown")).Should().Be(1);
+        }
+
         [Fact(DisplayName = "The collector counts records received, stored and duplicate by kind, with batch sizes and write time")]
         public async Task Collector_metrics_follow_the_batches_Async()
         {
@@ -238,6 +290,8 @@ namespace Juice.Audit.Scopes.Tests
         {
             private int _calls;
             public bool Hang { get; init; }
+            /// <summary>Hangs and never looks at its token, as a badly written custom exporter would.</summary>
+            public bool HangIgnoringToken { get; init; }
             public int FailFirst { get; set; }
             public int Calls => _calls;
 
@@ -248,6 +302,10 @@ namespace Juice.Audit.Scopes.Tests
                 if (Hang)
                 {
                     await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                if (HangIgnoringToken)
+                {
+                    await new TaskCompletionSource().Task;
                 }
                 if (FailFirst > 0)
                 {

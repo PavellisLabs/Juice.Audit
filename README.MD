@@ -186,7 +186,7 @@ Meter `Juice.Audit`: collect it with `.WithMetrics(m => m.AddMeter("Juice.Audit"
 | Instrument | Where | Tags |
 |---|---|---|
 | `juice.audit.export.queue.size`, `.queue.capacity` | app | |
-| `juice.audit.export.records` | app | `outcome` = `exported`, `duplicate`, `dropped`; `reason` = `queue_full`, `retries_exhausted`, `shutdown`, `rejected`, `unconfirmed` (a collector before 10.7) |
+| `juice.audit.export.records` | app | `kind` = `access`, `data` (a data change carried with an access record, counted with it); `outcome` = `exported`, `duplicate`, `dropped`; `reason` = `queue_full`, `retries_exhausted`, `shutdown` (also a record offered after the shutdown flush), `rejected`, `unconfirmed` (a collector before 10.7), `no_scope` (a change made with no audit scope that the outbox couldn't take) |
 | `juice.audit.export.retries`, `.batches.failed` (`error`), `.duration` (`outcome`) | app | |
 | `juice.audit.outbox.entries` | app | `outcome` = `outboxed`, `best_effort`; `reason` = `no_transaction`, `no_binding`, `no_route`, `tenant_mismatch`, `unmanaged` (a transaction the app opened itself), `error` |
 | `juice.audit.collector.records` | collector | `kind` = `access`, `data`; `outcome` = `received`, `stored`, `duplicate`, `rejected`, `failed` |
@@ -231,6 +231,7 @@ The image builds against the released Juice packages on nuget.org. `--build-arg 
 | `Collector:RabbitMQ:Host` | | the broker. Without it, data changes aren't consumed: apps' changes then travel best effort with their access records |
 | `Collector:RabbitMQ:Port`, `UserName`, `Password`, `VirtualHost` | 5672 | |
 | `Collector:RabbitMQ:Exchange`, `Queue` | `juice.audit`, `juice.audit` | the topic exchange the apps publish `juice.audit` to, and the queue declared, bound to it and read |
+| `Collector:RabbitMQ:RetryDelay`, `ParkAfter` | 30 s, 20 | a data change that can't be stored yet (the database is down) is moved to the exchange `{Queue}.retry`, waits `RetryDelay` on `{Queue}.delay` and comes back to `{Queue}` only. After `ParkAfter` attempts it is parked on `{Queue}.parking`, never discarded: move it back with the management UI's shovel once the cause is fixed. The main queue is declared as before, so an existing one is reused |
 | `Collector:Grpc:ApiKeys` | none | keys the apps must send (`Audit:Grpc:ApiKey`): printable ASCII, no spaces. Several, to replace one without downtime. None: anyone who can reach port 8080 can write records, and the collector logs a warning |
 | `Collector:ReadApi:Enabled` | `false` | maps the read API ([Reading the records](#reading-the-records-api-and-pages)) at `Collector:ReadApi:Path` (`/api/audit`) |
 | `Collector:ReadApi:Jwt:Authority`, `Audience`, `MetadataAddress`, `RequireHttpsMetadata` | | bearer token sign-in for the read API. `Audience` is required with an `Authority`: without it a token the provider issued for any other API would read every record |

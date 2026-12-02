@@ -30,15 +30,31 @@ namespace Juice.Audit.Export
         /// <summary>Records waiting.</summary>
         public int Count => _channel.Reader.Count;
 
-        /// <summary>Queues <paramref name="item"/>, or drops it and counts it when the queue is full.</summary>
+        /// <summary>
+        /// Queues <paramref name="item"/>, or drops it and counts it, with the data changes it carries, when the queue
+        /// is full or closed (the worker has flushed it at shutdown).
+        /// </summary>
         public bool TryEnqueue(AuditExportItem item)
         {
             if (_channel.Writer.TryWrite(item))
             {
                 return true;
             }
-            _drops.Dropped(1, AuditDropReason.QueueFull);
+            _drops.Dropped(AuditRecordCount.Of(new[] { item }),
+                Volatile.Read(ref _closed) ? AuditDropReason.Shutdown : AuditDropReason.QueueFull);
             return false;
+        }
+
+        private bool _closed;
+
+        /// <summary>
+        /// Refuses further records: after the shutdown flush nothing would read them, so they are counted as dropped
+        /// when they are offered instead of being lost uncounted in the queue.
+        /// </summary>
+        internal void Close()
+        {
+            Volatile.Write(ref _closed, true);
+            _channel.Writer.TryComplete();
         }
 
         internal ChannelReader<AuditExportItem> Reader => _channel.Reader;

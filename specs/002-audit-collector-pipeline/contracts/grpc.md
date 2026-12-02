@@ -26,7 +26,8 @@ message AuditRecordResult {
   google.protobuf.StringValue reason = 3;
 
   enum Outcome {
-    STORED = 0;
+    OUTCOME_UNSPECIFIED = 0;                  // not set, or a value this client does not know: never read as stored
+    STORED = 4;
     DUPLICATE = 1;                            // already stored: success for the client
     REJECTED = 2;                             // invalid or refused by a processor: do not retry
     RETRYABLE = 3;                            // transient (database unavailable): retry

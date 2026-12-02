@@ -32,9 +32,11 @@ namespace Juice.Audit.CommandHandlers
             var accessLogs = items.Where(i => i.AccessLog != null).Select(i => i.AccessLog!).ToList();
             var dataAudits = items.SelectMany(i => i.DataAudits).ToList();
             var results = new List<AuditRecordResult>(accessLogs.Count + dataAudits.Count);
+            // Ids sent more than once in this batch: each copy after the first gets the first copy's outcome.
+            var repeats = new List<(AuditRecordKind Kind, Guid Id)>();
             if (results.Capacity == 0)
             {
-                return new AuditBatchResult(results);
+                return Finish(results, repeats);
             }
 
             IReadOnlyCollection<Guid> storedAccess, storedData;
@@ -55,19 +57,19 @@ namespace Juice.Audit.CommandHandlers
                     AuditRecordOutcome.Retryable, reason)));
                 results.AddRange(dataAudits.Select(d => new AuditRecordResult(d.Id, AuditRecordKind.Data,
                     AuditRecordOutcome.Retryable, reason)));
-                return new AuditBatchResult(results);
+                return Finish(results, repeats);
             }
 
             var pending = new List<(AuditRecordKind Kind, Guid Id, object Record)>();
-            Select(accessLogs, storedAccess, AuditRecordKind.Access, a => a.Id, results, pending);
-            Select(dataAudits, storedData, AuditRecordKind.Data, d => d.Id, results, pending);
+            Select(accessLogs, storedAccess, AuditRecordKind.Access, a => a.Id, results, pending, repeats);
+            Select(dataAudits, storedData, AuditRecordKind.Data, d => d.Id, results, pending, repeats);
             if (_processors.Length > 0)
             {
                 pending = await ProcessAsync(pending, results, cancellationToken);
             }
             if (pending.Count == 0)
             {
-                return new AuditBatchResult(results);
+                return Finish(results, repeats);
             }
 
             try
@@ -78,7 +80,7 @@ namespace Juice.Audit.CommandHandlers
                 }
                 await _store.SaveChangesAsync(cancellationToken);
                 results.AddRange(pending.Select(p => new AuditRecordResult(p.Id, p.Kind, AuditRecordOutcome.Stored)));
-                return new AuditBatchResult(results);
+                return Finish(results, repeats);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -88,7 +90,7 @@ namespace Juice.Audit.CommandHandlers
                     var reason = Reason(ex);
                     results.AddRange(pending.Select(p =>
                         new AuditRecordResult(p.Id, p.Kind, AuditRecordOutcome.Retryable, reason)));
-                    return new AuditBatchResult(results);
+                    return Finish(results, repeats);
                 }
             }
 
@@ -128,26 +130,50 @@ namespace Juice.Audit.CommandHandlers
                 oneByOne = oneByOne.Select(r => r with { Outcome = AuditRecordOutcome.Retryable }).ToList();
             }
             results.AddRange(oneByOne);
-            return new AuditBatchResult(results);
+            return Finish(results, repeats);
         }
 
         private static void Select<T>(List<T> records, IReadOnlyCollection<Guid> stored, AuditRecordKind kind,
-            Func<T, Guid> id, List<AuditRecordResult> results, List<(AuditRecordKind, Guid, object)> pending)
+            Func<T, Guid> id, List<AuditRecordResult> results, List<(AuditRecordKind, Guid, object)> pending,
+            List<(AuditRecordKind, Guid)> repeats)
             where T : class
         {
             var known = new HashSet<Guid>(stored);
+            var seen = new HashSet<Guid>();
             foreach (var record in records)
             {
-                // A record already stored, or sent twice in the same batch, is stored once.
-                if (!known.Add(id(record)))
+                var recordId = id(record);
+                if (known.Contains(recordId))
                 {
-                    results.Add(new AuditRecordResult(id(record), kind, AuditRecordOutcome.Duplicate));
+                    // Already stored: a duplicate, whatever happens to the rest of the batch.
+                    results.Add(new AuditRecordResult(recordId, kind, AuditRecordOutcome.Duplicate));
+                }
+                else if (!seen.Add(recordId))
+                {
+                    // Sent twice in this batch: stored once, and only as well as the first copy is. Reporting it a
+                    // duplicate now would say it is stored before the first copy is processed or saved.
+                    repeats.Add((kind, recordId));
                 }
                 else
                 {
-                    pending.Add((kind, id(record), record));
+                    pending.Add((kind, recordId, record));
                 }
             }
+        }
+
+        /// <summary>Gives each repeated id the outcome of its first copy.</summary>
+        private static AuditBatchResult Finish(List<AuditRecordResult> results,
+            List<(AuditRecordKind Kind, Guid Id)> repeats)
+        {
+            foreach (var (kind, id) in repeats)
+            {
+                var first = results.First(r => r.Id == id && r.Kind == kind);
+                // A first copy stored now makes the repeat a duplicate; any other outcome is the repeat's too.
+                results.Add(first.Outcome == AuditRecordOutcome.Stored
+                    ? first with { Outcome = AuditRecordOutcome.Duplicate, Reason = null }
+                    : first);
+            }
+            return new AuditBatchResult(results);
         }
 
         /// <summary>

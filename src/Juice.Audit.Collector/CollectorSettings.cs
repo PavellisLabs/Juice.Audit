@@ -53,6 +53,16 @@ namespace Juice.Audit.Collector.Host
                 {
                     yield return "Collector:RabbitMQ:Queue is empty: the queue the collector reads.";
                 }
+                if (RabbitMQ.RetryDelay <= TimeSpan.Zero || RabbitMQ.RetryDelay.TotalMilliseconds > int.MaxValue)
+                {
+                    yield return "Collector:RabbitMQ:RetryDelay must be positive and under 24 days: how long a message "
+                        + "that couldn't be stored waits before it is tried again.";
+                }
+                if (RabbitMQ.ParkAfter < 1)
+                {
+                    yield return "Collector:RabbitMQ:ParkAfter must be at least 1: the attempts a message gets before "
+                        + "it is parked.";
+                }
             }
             // A key the apps can't send as a header would refuse every call. Counted, not named by index: the bound
             // array's positions aren't the configuration's keys when those have gaps.
@@ -124,6 +134,29 @@ namespace Juice.Audit.Collector.Host
 
         /// <summary>The queue the collector declares, binds to <see cref="Exchange"/> and reads.</summary>
         public string Queue { get; set; } = "juice.audit";
+
+        /// <summary>
+        /// How long a message that couldn't be stored (the database is down, say) waits on <c>{Queue}.delay</c> before
+        /// it comes back to <see cref="Queue"/>, and only to it.
+        /// </summary>
+        public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// How many attempts a message gets before it is parked on <c>{Queue}.parking</c>, where it stays until an
+        /// operator moves it back. A message is never discarded. 20 attempts 30 s apart ride out a 10 minute outage.
+        /// </summary>
+        public int ParkAfter { get; set; } = 20;
+
+        /// <summary>The exchange the consumer moves a failed message to, for a retry or for parking.</summary>
+        public string RetryName => $"{Queue}.retry";
+        public string DelayName => $"{Queue}.delay";
+        public string ParkingName => $"{Queue}.parking";
+    }
+
+    internal static class CollectorRabbitMQ
+    {
+        /// <summary>The routing key of a retry on <see cref="RabbitMQSettings.RetryName"/>, bound to the delay queue.</summary>
+        public const string RetryRoutingKey = "retry";
     }
 
     internal sealed class GrpcSettings
