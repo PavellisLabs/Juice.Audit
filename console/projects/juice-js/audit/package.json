@@ -5,16 +5,16 @@
   "author": "jack@creatorflow.io",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/creatorflow-io/Juice.Audit/issues"
+    "url": "https://github.com/PavellisLabs/Juice.Audit/issues"
   },
-  "homepage": "https://github.com/creatorflow-io/Juice.Audit#readme",
+  "homepage": "https://github.com/PavellisLabs/Juice.Audit#readme",
   "publishConfig": {
     "access": "public",
     "provenance": true
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/creatorflow-io/Juice.Audit.git",
+    "url": "git+https://github.com/PavellisLabs/Juice.Audit.git",
     "directory": "console/projects/juice-js/audit"
   },
   "peerDependencies": {

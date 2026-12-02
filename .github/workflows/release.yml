@@ -58,7 +58,7 @@ jobs:
           echo "Publishing $package $version from $TARGET; npm dist-tag $tag; Juice references ${suffix:-stable}"
 
   # Trusted publishing: nuget.org matches its policy against this workflow file, so the push runs here.
-  # Policy: owner creatorflow-io, repository Juice.Audit, workflow file release.yml.
+  # Policy: owner PavellisLabs, repository Juice.Audit, workflow file release.yml.
   nuget:
     needs: check
     if: needs.check.outputs.package == 'api'
