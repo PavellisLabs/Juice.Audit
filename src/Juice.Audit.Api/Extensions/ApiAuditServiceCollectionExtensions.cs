@@ -44,7 +44,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <c>Audit:Grpc:ApiKey</c>. The mode has no default: a missing or unknown value fails here, so a remote app
         /// can't fall into in-process mode by a missing setting. Use with <c>UseAudit()</c>.
         /// <para>An app whose data changes go through its outbox uses <c>AddAuditPipeline&lt;TContext&gt;()</c>
-        /// (Juice.Audit.Messaging) instead, which calls this.</para>
+        /// (Juice.Audit.Messaging) instead, which calls this: use one or the other, not both.</para>
         /// </summary>
         /// <param name="configureDb">In-process only: the audit database (provider, schema, connection name).</param>
         /// <param name="configureGrpcClient">Remote only: applied after <c>Audit:Grpc:*</c>; it may set the address.</param>

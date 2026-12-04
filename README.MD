@@ -114,7 +114,9 @@ An app that needs no outbox pipeline picks where its audit goes with configurati
 ```
 
 Keep the key out of appsettings: set `Audit__Grpc__ApiKey` in the environment, or `dotnet user-secrets set
-Audit:Grpc:ApiKey ...` in development. `AddAuditPipeline<TContext>()` below calls `AddJuiceAudit`.
+Audit:Grpc:ApiKey ...` in development. `AddAuditPipeline<TContext>()` below already calls `AddJuiceAudit`: use one
+or the other, not both. Upgrade `Juice.Audit.Api` and `Juice.Audit.Messaging` together: `AuditMode` moved to Api, and
+10.7.1 Api with 10.7.0 Messaging gives CS0433 where code names `AuditMode`.
 
 ### Setting it up
 

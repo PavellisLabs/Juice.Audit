@@ -33,7 +33,7 @@ namespace Microsoft.Extensions.DependencyInjection
 
         /// <summary>
         /// Sends <paramref name="apiKey"/> in the <see cref="ApiKeyHeader"/> header of every call to the audit
-        /// collector, for one that requires a key. <c>AddAuditPipeline</c> calls it with <c>Audit:Grpc:ApiKey</c>;
+        /// collector, for one that requires a key. <c>AddJuiceAudit</c> (and so <c>AddAuditPipeline</c>) calls it with <c>Audit:Grpc:ApiKey</c>;
         /// with <c>ConfigureAuditGrpcClient</c>, call it in the client options:
         /// <code>services.ConfigureAuditGrpcClient(o =&gt; o.AddAuditApiKey(key));</code>
         /// The client options are applied when the client is first made, not at registration: an unusable key then
