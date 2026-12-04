@@ -37,7 +37,9 @@ app.UseAudit("billing-api", options =>
 });
 ```
 
-Values in the URL path (such as `/reset/{token}`) are not masked in the record's path, and JSON bodies are never read.
+The query of a recorded `Referer` header is masked the same way. Values in the URL path (such as `/reset/{token}`) are
+not masked in the record's path, and JSON bodies are never read. Masking is by name: a secret nested inside another
+parameter's value (`returnUrl=%2Fcb%3Fcode%3Dabc`) is not masked, and exception messages are stored as thrown.
 
 ## Trace id
 
