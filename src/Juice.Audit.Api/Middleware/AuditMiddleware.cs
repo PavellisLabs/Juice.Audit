@@ -9,6 +9,8 @@ using Juice.Measurement;
 using Juice.Measurement.Internal;
 using Juice.MultiTenant;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
@@ -226,6 +228,61 @@ namespace Juice.Audit.AspNetCore.Middleware
             tracker.Checkpoint("CollectServerInfo");
         }
 
+        /// <summary>
+        /// The path and the action derived from it are recorded before routing runs, so a secret route value
+        /// (<c>/reset/{token}</c>) is masked here, once the endpoint is known.
+        /// </summary>
+        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context)
+        {
+            if (context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern }
+                || !pattern.Parameters.Any(p => _filter.IsSensitiveField(p.Name))
+                || auditContext.AccessRecord.Request is not { } request)
+            {
+                return;
+            }
+            var path = MaskPath(pattern, context.Request.Path.Value ?? string.Empty, context.Request.RouteValues);
+            if (path == request.Path)
+            {
+                return;
+            }
+            request.MaskPath(path);
+            // The action came from the raw path, unless a filter rule names it (the caller then sets that).
+            auditContext.SetAction(StringUtils.PathToAction(new PathString(path).GetPathComponents().path)!);
+        }
+
+        private string MaskPath(RoutePattern pattern, string path, RouteValueDictionary routeValues)
+        {
+            var requestSegments = path.Split('/').Skip(1).ToArray();
+            var segments = pattern.PathSegments;
+            var hasCatchAll = segments[^1].Parts.Any(p => p is RoutePatternParameterPart { IsCatchAll: true });
+            if (requestSegments.Length == segments.Count || hasCatchAll && requestSegments.Length >= segments.Count - 1)
+            {
+                var masked = new List<string>();
+                for (var i = 0; i < requestSegments.Length; i++)
+                {
+                    // Segments past the pattern's end belong to its catch-all.
+                    var sensitive = segments[Math.Min(i, segments.Count - 1)].Parts.OfType<RoutePatternParameterPart>()
+                        .Where(p => _filter.IsSensitiveField(p.Name)).ToList();
+                    masked.Add(sensitive.Count > 0 ? AuditFilterOptions.Mask : requestSegments[i]);
+                    if (sensitive.Any(p => p.IsCatchAll))
+                    {
+                        break;
+                    }
+                }
+                return "/" + string.Join('/', masked);
+            }
+
+            // Optional or defaulted parameters: the segments don't line up, so mask the values' text.
+            foreach (var parameter in pattern.Parameters.Where(p => _filter.IsSensitiveField(p.Name)))
+            {
+                if (routeValues.TryGetValue(parameter.Name, out var value) && value?.ToString() is { Length: > 0 } text)
+                {
+                    path = path.Replace(text, AuditFilterOptions.Mask);
+                }
+            }
+            return path;
+        }
+
         private void PostRequestColllectInfo(IAuditContextAccessor auditContextAccessor,
             HttpContext context, ITimeTracker tracker, string? action, IDictionary<string, string>? routeValues,
             Exception? ex = default)
@@ -242,6 +299,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 auditContextAccessor.AuditContext.SetTenant(GetTenantId(context));
                 tracker.Checkpoint("SetTenant");
             }
+            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context);
             var dict = new Dictionary<string, object>();
             try
             {

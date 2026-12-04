@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Juice.Audit.AspNetCore.Middleware;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Newtonsoft.Json;
@@ -50,6 +52,54 @@ namespace Juice.Audit.Scopes.Tests
             await InvokeAsync(provider, path: "/reset/abc123", filter: o => o.Clear().Include("/reset/{token}"));
 
             provider.Records().Single().AccessLog.Request!.Data.Should().Be("{\"token\":\"***\"}");
+        }
+
+        [Theory]
+        [InlineData("/reset/{token}", "/reset/abc123", "/reset/***")]
+        [InlineData("/users/{id}/codes/{code}", "/users/42/codes/777", "/users/42/codes/***")]
+        [InlineData("/files/{*secret}", "/files/a/b/c", "/files/***")]
+        [InlineData("/k/{a}-{token}/x", "/k/1-abc/x", "/k/***/x")]
+        [InlineData("/orders/{id}", "/orders/42", "/orders/42")]
+        public async Task Sensitive_route_values_are_masked_in_the_path_Async(string pattern, string path, string expected)
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: path, pattern: pattern);
+
+            var request = provider.Records().Single().AccessLog.Request!;
+            request.Path.Should().Be(expected);
+            provider.Records().Single().AccessLog.Action.Should().NotContain("abc123").And.NotContain("777");
+        }
+
+        [Fact]
+        public async Task Path_without_an_endpoint_is_unchanged_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", filter: o => o.Clear().Include("/reset/{token}"));
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/reset/abc123");
+        }
+
+        [Fact]
+        public async Task Unmasked_route_value_stays_in_the_path_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}", filter: o => o.UnmaskFields("token"));
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/reset/abc123");
+        }
+
+        [Fact]
+        public async Task Path_that_does_not_line_up_with_the_pattern_masks_the_value_text_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123/", pattern: "/reset/{token}",
+                routeValues: new() { ["token"] = "abc123" });
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/reset/***/");
         }
 
         [Fact]
@@ -115,7 +165,8 @@ namespace Juice.Audit.Scopes.Tests
 
         private static async Task InvokeAsync(ServiceProvider provider, string path = "/login",
             Dictionary<string, StringValues>? form = default, string? query = default,
-            string? referer = default, Action<AuditFilterOptions>? filter = default)
+            string? referer = default, Action<AuditFilterOptions>? filter = default, string? pattern = default,
+            RouteValueDictionary? routeValues = default)
         {
             using var scope = provider.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -128,6 +179,17 @@ namespace Juice.Audit.Scopes.Tests
             if (referer != null)
             {
                 context.Request.Headers.Referer = referer;
+            }
+            if (pattern != null)
+            {
+                context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(pattern), 0, null, null));
+            }
+            if (routeValues != null)
+            {
+                foreach (var (key, value) in routeValues)
+                {
+                    context.Request.RouteValues[key] = value;
+                }
             }
             if (form != null)
             {
