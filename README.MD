@@ -98,6 +98,24 @@ or the app itself in-process) stores it. The two kinds of record travel differen
 Records get their id in the app (a time-ordered GUID), so a record sent twice is stored once. The collector writes a
 batch in a few commands and skips the ids it already has.
 
+### Choose the mode by configuration
+
+An app that needs no outbox pipeline picks where its audit goes with configuration alone:
+`services.AddJuiceAudit(configuration)` plus `app.UseAudit()`.
+
+| Key | |
+|---|---|
+| `Audit:Mode` | `InProcess` (the app's own audit database) or `Remote` (a collector); required, no default |
+| `Audit:Grpc:Address` | Remote: the collector, e.g. `https://audit:7285` |
+| `Audit:Grpc:ApiKey` | Remote: sent as `x-api-key`; empty means none |
+
+```json
+"Audit": { "Mode": "Remote", "Grpc": { "Address": "https://audit:7285" } }
+```
+
+Keep the key out of appsettings: set `Audit__Grpc__ApiKey` in the environment, or `dotnet user-secrets set
+Audit:Grpc:ApiKey ...` in development. `AddAuditPipeline<TContext>()` below calls `AddJuiceAudit`.
+
 ### Setting it up
 
 One call, in the app's messaging setup. `Audit:Mode` picks the mode and has no default: a missing or unknown value
