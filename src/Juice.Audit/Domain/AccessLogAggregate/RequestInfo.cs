@@ -57,6 +57,8 @@ namespace Juice.Audit.Domain.AccessLogAggregate
             Headers = headers;
         }
 
+        public void RewriteQuery(string? query) => Query = query;
+
         protected override IEnumerable<object> GetEqualityComponents() => new []{TraceId};
     }
 }

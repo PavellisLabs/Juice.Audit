@@ -1,0 +1,137 @@
+using FluentAssertions;
+using Juice.Audit.Collector;
+using Juice.Audit.Commands;
+using Juice.Audit.Domain;
+using Juice.Audit.Domain.AccessLogAggregate;
+using Juice.MediatR;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Newtonsoft.Json.Linq;
+
+namespace Juice.Audit.Scopes.Tests
+{
+    /// <summary>
+    /// Apps older than 10.7.2 send form, route and query values unmasked: the collector masks them before storage.
+    /// </summary>
+    public sealed class FieldMaskingProcessorTests
+    {
+        private static async Task<AccessLog> StoreAsync(AccessLog access, Action<AuditCollectorOptions>? configure = null,
+            int maxBodyLength = 64 * 1024)
+        {
+            var store = new MemoryAuditStore();
+            var services = new ServiceCollection();
+            services.AddMediatR();
+            services.AddSingleton<IAuditBatchStore>(store);
+            services.AddAuditCommandHandlers();
+            services.AddAuditCollector(o =>
+            {
+                o.MaxBodyLength = maxBodyLength;
+                configure?.Invoke(o);
+            });
+            using var provider = services.BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRequestHandler<SaveAuditBatchCommand, AuditBatchResult>>()
+                .Handle(new SaveAuditBatchCommand(new[] { new AuditBatchItem(access) }), default);
+            return store.AccessLogs.Should().ContainSingle().Subject;
+        }
+
+        private static AccessLog Access(string? body = null, string? query = null, string? headers = null)
+        {
+            var access = new AccessLog("action", "user");
+            access.SetRequestInfo(new RequestInfo("POST", "/login", body, query, headers, "https", null, "trace", "localhost"));
+            access.UpdateResponseInfo(r => r.SetResponseInfo(200, "{}", 5));
+            return access;
+        }
+
+        [Fact(DisplayName = "Form fields, query parameters and the Referer's query from an old app are stored masked")]
+        public async Task Old_app_values_are_masked_Async()
+        {
+            var stored = await StoreAsync(Access(
+                body: "{\"username\":[\"a\"],\"password\":[\"p\"],\"client_secret\":\"s\"}",
+                query: "?access_token=x&page=2",
+                headers: "{\"Referer\":[\"https://id.example/cb?code=y&state=z#top\"],\"Accept\":[\"*/*\"]}"));
+
+            var request = stored.Request!;
+            JObject.Parse(request.Data!).ToString(Newtonsoft.Json.Formatting.None)
+                .Should().Be("{\"username\":[\"a\"],\"password\":[\"***\"],\"client_secret\":\"***\"}");
+            request.Query.Should().Be("?access_token=***&page=2");
+            request.Headers.Should().Contain("https://id.example/cb?code=***&state=z#top").And.Contain("*/*");
+            request.Headers.Should().NotContain("code=y");
+        }
+
+        [Fact(DisplayName = "A password near the end of a body longer than MaxBodyLength is masked before the body is cut")]
+        public async Task Masking_runs_before_truncation_Async()
+        {
+            // Cut at 100 characters before masking, the password's first characters would be kept.
+            var body = "{\"note\":\"" + new string('n', 60) + "\",\"password\":\"hunter2hunter2\",\"x\":\"" + new string('x', 60) + "\"}";
+
+            var stored = await StoreAsync(Access(body: body), maxBodyLength: 100);
+
+            stored.Request!.Data!.Length.Should().BeLessThanOrEqualTo(100);
+            stored.Request.Data.Should().NotContain("hunter");
+            stored.Metadata["Truncated"]!["Req_Data"]!.Value<int>().Should().BeLessThan(body.Length, "the masked body is what is cut");
+        }
+
+        [Fact(DisplayName = "A record that is already masked keeps its strings, the same instances")]
+        public async Task Masked_record_is_unchanged_Async()
+        {
+            var body = "{\"password\":[\"***\"],\"token\":\"***\",\"user\":\"a\"}";
+            var query = "?code=***&page=2";
+            var headers = "{\"Referer\":[\"https://x.example/?token=***\"]}";
+            var access = Access(body, query, headers);
+            var processor = new FieldMaskingProcessor(Options.Create(new AuditCollectorOptions()));
+
+            await processor.ProcessAsync(new AuditRecordEnvelope(access), default);
+
+            access.Request!.Data.Should().BeSameAs(body);
+            access.Request.Query.Should().BeSameAs(query);
+            access.Request.Headers.Should().BeSameAs(headers);
+        }
+
+        [Fact(DisplayName = "UnmaskFields keeps a field visible; MaskFields set in code replaces the list, empty turns it off")]
+        public async Task Code_settings_apply_Async()
+        {
+            var body = "{\"code\":\"c\",\"ssn\":\"1\",\"password\":\"p\"}";
+
+            var unmasked = await StoreAsync(Access(body, "?code=q&ssn=1"), o => { o.MaskFields = new[] { "ssn", "code" }; o.UnmaskFields = new[] { "Code" }; });
+            unmasked.Request!.Data.Should().Be("{\"code\":\"c\",\"ssn\":\"***\",\"password\":\"p\"}");
+            unmasked.Request.Query.Should().Be("?code=q&ssn=***");
+
+            var off = await StoreAsync(Access(body, "?code=q"), o => o.MaskFields = Array.Empty<string>());
+            off.Request!.Data.Should().Be(body);
+            off.Request.Query.Should().Be("?code=q");
+        }
+
+        [Fact(DisplayName = "Configuration adds to the default fields; the processor sits between header redaction and truncation")]
+        public void Configuration_adds_and_order_is_between_Async()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IConfiguration>(
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Audit:Collector:MaskFields:0"] = "ssn",
+                    ["Audit:Collector:UnmaskFields:0"] = "code"
+                }).Build());
+            services.AddAuditCollector();
+            using var provider = services.BuildServiceProvider();
+
+            var options = provider.GetRequiredService<IOptions<AuditCollectorOptions>>().Value;
+            options.MaskFields.Should().Contain(new[] { "password", "token", "ssn" });
+            options.UnmaskFields.Should().Equal("code");
+            provider.GetServices<IAuditRecordProcessor>().OrderBy(p => p.Order).Select(p => p.GetType())
+                .Should().Equal(typeof(HeaderRedactionProcessor), typeof(FieldMaskingProcessor), typeof(TruncationProcessor));
+        }
+
+        [Theory(DisplayName = "A body that is not a JSON object is stored as it came")]
+        [InlineData("password=p&user=a")]
+        [InlineData("[{\"password\":\"p\"}]")]
+        [InlineData("{\"password\":\"p\"")]
+        public async Task Other_bodies_are_unchanged_Async(string body)
+        {
+            var stored = await StoreAsync(Access(body: body));
+
+            stored.Request!.Data.Should().Be(body);
+        }
+    }
+}

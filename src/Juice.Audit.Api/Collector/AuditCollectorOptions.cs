@@ -1,3 +1,5 @@
+using Juice.Audit.AspNetCore.Middleware;
+
 namespace Juice.Audit.Collector
 {
     /// <summary>
@@ -13,6 +15,17 @@ namespace Juice.Audit.Collector
         public string[] RedactHeaders { get; set; } = { "Authorization", "Cookie", "Set-Cookie", "X-Api-Key" };
 
         public string RedactMask { get; set; } = "***";
+
+        /// <summary>
+        /// Names, as in <c>AuditFilterOptions.MaskFields</c>, of the form fields, query parameters (also in a
+        /// <c>Referer</c>) and other top-level keys of a JSON request body whose value is stored as <c>***</c>: it
+        /// covers apps older than 10.7.2, which send them unmasked. Configuration adds to this list; set the property
+        /// in code to replace it, and empty to turn the masking off.
+        /// </summary>
+        public string[] MaskFields { get; set; } = SensitiveFields.DefaultNames.ToArray();
+
+        /// <summary>Names stored as they are, though <see cref="MaskFields"/> would mask them.</summary>
+        public string[] UnmaskFields { get; set; } = Array.Empty<string>();
 
         /// <summary>
         /// The longest request body, response body and response error kept, in characters, and the largest
