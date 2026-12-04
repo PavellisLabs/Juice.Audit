@@ -1,5 +1,7 @@
 using FluentAssertions;
+using Grpc.Net.ClientFactory;
 using Juice.Audit.Export;
+using Microsoft.Extensions.Options;
 using Juice.Audit.Tests.Host.Sample;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,6 +49,28 @@ namespace Juice.Audit.Tests
             var register = () => new ServiceCollection().AddJuiceAudit(Settings(("Audit:Mode", "Remote")));
 
             register.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("Audit:Grpc:Address");
+        }
+
+        [Theory(DisplayName = "AddJuiceAudit: Audit:Grpc:ApiKey empty means none, a usable one is added, a blank one fails at registration")]
+        [InlineData("", 0)]
+        [InlineData("k", 1)]
+        [InlineData("  ", -1)]
+        public void The_api_key_is_added_when_usable(string key, int actions)
+        {
+            var configuration = Settings(("Audit:Mode", "Remote"), ("Audit:Grpc:Address", "http://audit:8080"),
+                ("Audit:Grpc:ApiKey", key));
+
+            var register = () => new ServiceCollection().AddLogging().AddJuiceAudit(configuration);
+
+            if (actions < 0)
+            {
+                register.Should().Throw<ArgumentException>();
+                return;
+            }
+            using var provider = register().BuildServiceProvider();
+            provider.GetRequiredService<IOptionsMonitor<GrpcClientFactoryOptions>>()
+                .Get(nameof(Juice.Audit.Grpc.AuditGrpcService.AuditGrpcServiceClient))
+                .CallOptionsActions.Should().HaveCount(actions);
         }
 
         [Fact(DisplayName = "ConfigureAuditDefault and ConfigureAuditGrpcClient register without Audit:Mode, as on 10.7.0")]
