@@ -22,6 +22,23 @@ app.UseAudit("billing-api", options =>
 });
 ```
 
+### Sensitive fields
+
+Before a record is queued, the value of every form field, route value and query-string parameter whose name contains
+`password`, `passwd`, `pwd`, `secret`, `token`, `code`, `verifier`, `assertion`, `otp`, `apikey` or `credential` is
+replaced by `***` (names are compared ignoring case, `_`, `-`, `.` and spaces, so `client_secret` and `X-Api-Key`
+match). Matching is by substring, so a name such as `zipcode` is masked too; exempt it with `UnmaskFields`.
+
+```csharp
+app.UseAudit("billing-api", options =>
+{
+    options.MaskFields("ssn");       // also mask ssn, user_ssn, ...
+    options.UnmaskFields("code");    // keep the exact field name "code" as is
+});
+```
+
+Values in the URL path (such as `/reset/{token}`) are not masked in the record's path, and JSON bodies are never read.
+
 ## Trace id
 
 Every access log (`Req_TraceId`) and data change (`TraceId`) records the W3C trace id of the request that wrote it:
