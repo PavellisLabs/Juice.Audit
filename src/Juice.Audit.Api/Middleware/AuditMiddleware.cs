@@ -11,6 +11,7 @@ using Juice.MultiTenant;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using Newtonsoft.Json;
 
 namespace Juice.Audit.AspNetCore.Middleware
@@ -194,7 +195,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 context.Request.Method,
                 context.Request.Path,
                 default,
-                context.Request.QueryString.HasValue ? context.Request.QueryString.Value : default,
+                context.Request.QueryString.HasValue ? _filter.MaskQuery(context.Request.QueryString.Value!) : default,
                 JsonConvert.SerializeObject(context.Request.Headers
                     .Where(h => _filter.IsReqHeaderMatch(h.Key))
                     .ToDictionary(x => x.Key, x => x.Value)),
@@ -244,7 +245,8 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 if (context.Request.HasFormContentType)
                 {
-                    dict = context.Request.Form.ToDictionary(kvp => kvp.Key, kvp => (object)kvp.Value);
+                    dict = context.Request.Form.ToDictionary(kvp => kvp.Key,
+                        kvp => (object)(_filter.IsSensitiveField(kvp.Key) ? new StringValues(AuditFilterOptions.Mask) : kvp.Value));
                 }
                 if (routeValues != null)
                 {
@@ -252,7 +254,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                     {
                         if (!dict.ContainsKey(kvp.Key))
                         {
-                            dict.Add(kvp.Key, kvp.Value);
+                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) ? AuditFilterOptions.Mask : kvp.Value);
                         }
                     }
                 }

@@ -203,6 +203,53 @@ namespace Juice.Audit.AspNetCore.Middleware
         }
 
 
+        /// <summary>The value stored in place of a sensitive form field, route value or query parameter.</summary>
+        internal const string Mask = "***";
+
+        private string[] _maskedFields = { "password", "passwd", "pwd", "secret", "token", "code", "verifier",
+            "assertion", "otp", "apikey", "credential" };
+        private string[] _unmaskedFields = Array.Empty<string>();
+
+        /// <summary>
+        /// Also masks the form fields, route values and query parameters whose name contains one of <paramref name="names"/>
+        /// (ignoring case, <c>_ - .</c> and spaces). The defaults cover passwords, secrets, tokens, codes, verifiers,
+        /// assertions, one-time passwords, API keys and credentials.
+        /// </summary>
+        public AuditFilterOptions MaskFields(params string[] names)
+        {
+            _maskedFields = _maskedFields.Concat(names.Select(Normalize)).ToArray();
+            return this;
+        }
+
+        /// <summary>Stores the fields named exactly <paramref name="names"/> (normalised as in <see cref="MaskFields"/>) as they are.</summary>
+        public AuditFilterOptions UnmaskFields(params string[] names)
+        {
+            _unmaskedFields = _unmaskedFields.Concat(names.Select(Normalize)).ToArray();
+            return this;
+        }
+
+        internal bool IsSensitiveField(string name)
+        {
+            var normalized = Normalize(name);
+            return !_unmaskedFields.Contains(normalized) && _maskedFields.Any(normalized.Contains);
+        }
+
+        /// <summary>The query string with the value of every sensitive parameter replaced by the mask.</summary>
+        internal string MaskQuery(string query)
+        {
+            var parameters = query.Substring(1).Split('&').Select(p =>
+            {
+                var separator = p.IndexOf('=');
+                return separator < 0 || !IsSensitiveField(Uri.UnescapeDataString(p.Substring(0, separator).Replace('+', ' ')))
+                    ? p
+                    : p.Substring(0, separator + 1) + Mask;
+            });
+            return "?" + string.Join("&", parameters);
+        }
+
+        private static string Normalize(string name)
+            => new string(name.Where(c => c is not ('_' or '-' or '.' or ' ')).ToArray()).ToLowerInvariant();
+
         public bool IsReqHeaderMatch(string header)
         {
             return ReqHeaders.Any(h =>
