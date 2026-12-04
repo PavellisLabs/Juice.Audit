@@ -198,7 +198,9 @@ namespace Juice.Audit.AspNetCore.Middleware
                 context.Request.QueryString.HasValue ? _filter.MaskQuery(context.Request.QueryString.Value!) : default,
                 JsonConvert.SerializeObject(context.Request.Headers
                     .Where(h => _filter.IsReqHeaderMatch(h.Key))
-                    .ToDictionary(x => x.Key, x => x.Value)),
+                    .ToDictionary(x => x.Key, x => string.Equals(x.Key, "Referer", StringComparison.OrdinalIgnoreCase)
+                        ? new StringValues(x.Value.Select(v => _filter.MaskUrl(v!)).ToArray())
+                        : x.Value)),
                 context.Request.Scheme,
                 context.Connection.RemoteIpAddress?.ToString(),
                 GetTraceId(context),

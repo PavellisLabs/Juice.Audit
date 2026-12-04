@@ -247,6 +247,22 @@ namespace Juice.Audit.AspNetCore.Middleware
             return "?" + string.Join("&", parameters);
         }
 
+        /// <summary>The URL with the query's sensitive values masked; scheme, host, path and fragment are kept.</summary>
+        internal string MaskUrl(string url)
+        {
+            var queryStart = url.IndexOf('?');
+            if (queryStart < 0)
+            {
+                return url;
+            }
+            var queryEnd = url.IndexOf('#', queryStart);
+            if (queryEnd < 0)
+            {
+                queryEnd = url.Length;
+            }
+            return url.Substring(0, queryStart) + MaskQuery(url.Substring(queryStart, queryEnd - queryStart)) + url.Substring(queryEnd);
+        }
+
         private static string Normalize(string name)
             => new string(name.Where(c => c is not ('_' or '-' or '.' or ' ')).ToArray()).ToLowerInvariant();
 

@@ -85,6 +85,18 @@ namespace Juice.Audit.Scopes.Tests
             provider.Records().Single().AccessLog.Request!.Query.Should().Be("?code=q&ssn=***&user_ssn=***");
         }
 
+        [Fact]
+        public async Task Referer_query_is_masked_too_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, query: "?code=XYZSECRET", referer: "https://id.example/reset?code=XYZSECRET#top");
+
+            var request = provider.Records().Single().AccessLog.Request!;
+            request.Query.Should().Be("?code=***");
+            request.Headers.Should().NotContain("XYZSECRET").And.Contain("https://id.example/reset?code=***#top");
+        }
+
         [Theory]
         [InlineData("Password", true)]
         [InlineData("CLIENT-SECRET", true)]
@@ -103,7 +115,7 @@ namespace Juice.Audit.Scopes.Tests
 
         private static async Task InvokeAsync(ServiceProvider provider, string path = "/login",
             Dictionary<string, StringValues>? form = default, string? query = default,
-            Action<AuditFilterOptions>? filter = default)
+            string? referer = default, Action<AuditFilterOptions>? filter = default)
         {
             using var scope = provider.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -112,6 +124,10 @@ namespace Juice.Audit.Scopes.Tests
             if (query != null)
             {
                 context.Request.QueryString = new QueryString(query);
+            }
+            if (referer != null)
+            {
+                context.Request.Headers.Referer = referer;
             }
             if (form != null)
             {
