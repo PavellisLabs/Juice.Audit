@@ -169,7 +169,8 @@ namespace Microsoft.Extensions.DependencyInjection
 
         /// <summary>
         /// The collector's processing of every new record before it is stored (<c>Audit:Collector</c> options): the
-        /// configured headers masked (<see cref="HeaderRedactionProcessor"/>), long bodies and changes cut
+        /// configured headers masked (<see cref="HeaderRedactionProcessor"/>), sensitive fields masked
+        /// (<see cref="FieldMaskingProcessor"/>), long bodies and changes cut
         /// (<see cref="TruncationProcessor"/>), then the app's own processors, added with
         /// <see cref="AuditCollectorBuilder.AddProcessor{T}"/>. Also adds the collector's metrics.
         /// Use with <see cref="ConfigureAuditGrpcHost"/>, or with <see cref="ConfigureAuditDefault"/> in-process.
@@ -185,6 +186,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 services.Configure(configure);
             }
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuditRecordProcessor, HeaderRedactionProcessor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuditRecordProcessor, FieldMaskingProcessor>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuditRecordProcessor, TruncationProcessor>());
             services.AddAuditCollectorMetrics();
             return new AuditCollectorBuilder(services);
