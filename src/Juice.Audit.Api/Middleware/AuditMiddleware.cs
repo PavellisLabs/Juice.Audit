@@ -59,7 +59,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 await _next(context);
                 return;
             }
-            var original = Original.Of(context);
+            var original = new Original(context);
             using var auditContextAccessor = context.RequestServices.GetRequiredService<IAuditContextAccessor>();
             var logger = context.RequestServices.GetRequiredService<ILogger<AuditMiddleware>>();
 
@@ -242,17 +242,34 @@ namespace Juice.Audit.AspNetCore.Middleware
 
         /// <summary>
         /// The path is recorded before routing runs, so a secret route value (<c>/reset/{token}</c>) is masked
-        /// once the endpoint is known.
+        /// once the endpoint is known. A re-executed request that failed before routing has no endpoint to go by:
+        /// every segment after the first is masked.
         /// </summary>
         /// <returns>The masked path, or <c>null</c> when it has nothing to mask.</returns>
         private string? MaskedPath(Original original, List<string> secrets, RequestInfo? request)
         {
-            if (request == null || secrets.Count == 0
-                || original.Endpoint is not RouteEndpoint { RoutePattern: var pattern })
+            if (request == null)
             {
                 return null;
             }
-            var path = MaskPath(pattern, original.Path, secrets);
+            string path;
+            if (original.Endpoint is RouteEndpoint { RoutePattern: var pattern })
+            {
+                if (secrets.Count == 0)
+                {
+                    return null;
+                }
+                path = MaskPath(pattern, original.Path, secrets);
+            }
+            else if (original.ReExecutedAs != null)
+            {
+                path = new PathString(string.Join('/', (original.Path.Value ?? string.Empty).Split('/')
+                    .Select((s, i) => i < 2 || s.Length == 0 ? s : AuditFilterOptions.Mask))).ToString();
+            }
+            else
+            {
+                return null;
+            }
             return path == request.Path ? null : path;
         }
 
@@ -401,31 +418,45 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// <summary>
         /// The request as the app received it. An error page that re-executes it (status code pages, exception
         /// handler) replaces the path, the query and the endpoint with its own, and keeps the originals in a feature.
+        /// On any other request these are read from the context when asked, as routing or a rewriter set them.
         /// </summary>
-        private sealed record Original(PathString Path, QueryString Query, Endpoint? Endpoint,
-            RouteValueDictionary RouteValues, string? ReExecutedAs = null, Exception? Error = null)
+        private sealed class Original
         {
-            public static Original Of(HttpContext context)
+            private readonly HttpContext _context;
+            private readonly PathString _path;
+            private readonly QueryString _query;
+            private readonly Endpoint? _endpoint;
+            private readonly RouteValueDictionary? _routeValues;
+
+            public Original(HttpContext context)
             {
-                var request = context.Request;
-                var reExecutedAs = request.Path.Value;
-                if (context.Features.Get<IStatusCodeReExecuteFeature>() is { } status)
+                _context = context;
+                var status = context.Features.Get<IStatusCodeReExecuteFeature>();
+                var handled = context.Features.Get<IExceptionHandlerPathFeature>();
+                if (status == null && handled == null)
                 {
+                    return;
+                }
+                // The handler's feature wins: an error page that fails too has re-executed the handler's own path.
+                ReExecutedAs = context.Request.Path.Value;
+                _path = new PathString(handled?.Path ?? status!.OriginalPath);
+                _query = status != null ? new QueryString(status.OriginalQueryString) : context.Request.QueryString;
+                Error = handled?.Error;
 #if NET7_0_OR_GREATER
-                    return new(new PathString(status.OriginalPath), new QueryString(status.OriginalQueryString),
-                        status.Endpoint, status.RouteValues ?? new(), reExecutedAs);
+                (_endpoint, _routeValues) = handled != null ? (handled.Endpoint, handled.RouteValues) : (status!.Endpoint, status.RouteValues);
 #else
-                    return new(new PathString(status.OriginalPath), new QueryString(status.OriginalQueryString),
-                        null, new(), reExecutedAs);
+                (_endpoint, _routeValues) = (handled?.Endpoint, handled?.RouteValues);
 #endif
-                }
-                if (context.Features.Get<IExceptionHandlerPathFeature>() is { } handled)
-                {
-                    return new(new PathString(handled.Path), request.QueryString,
-                        handled.Endpoint, handled.RouteValues ?? new(), reExecutedAs, handled.Error);
-                }
-                return new(request.Path, request.QueryString, context.GetEndpoint(), request.RouteValues);
             }
+
+            /// <summary>The error page's path; <c>null</c> when the request was not re-executed.</summary>
+            public string? ReExecutedAs { get; }
+            public Exception? Error { get; }
+            public PathString Path => ReExecutedAs == null ? _context.Request.Path : _path;
+            public QueryString Query => ReExecutedAs == null ? _context.Request.QueryString : _query;
+            public Endpoint? Endpoint => ReExecutedAs == null ? _context.GetEndpoint() : _endpoint;
+            public RouteValueDictionary RouteValues
+                => ReExecutedAs == null ? _context.Request.RouteValues : _routeValues ?? new();
         }
 
     }
