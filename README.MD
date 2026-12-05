@@ -125,11 +125,11 @@ An app that needs no outbox pipeline picks where its audit goes with configurati
 | Key | |
 |---|---|
 | `Audit:Mode` | `InProcess` (the app's own audit database) or `Remote` (a collector); required, no default |
-| `Audit:Grpc:Address` | Remote: the collector, e.g. `https://audit:7285` |
+| `Audit:Grpc:Address` | Remote: the collector, e.g. `http://audit-collector:8080` (the image's port, no TLS) or `https://audit.example.com:8443` ([TLS](#tls)) |
 | `Audit:Grpc:ApiKey` | Remote: sent as `x-api-key`; empty means none |
 
 ```json
-"Audit": { "Mode": "Remote", "Grpc": { "Address": "https://audit:7285" } }
+"Audit": { "Mode": "Remote", "Grpc": { "Address": "http://audit-collector:8080" } }
 ```
 
 Keep the key out of appsettings: set `Audit__Grpc__ApiKey` in the environment, or `dotnet user-secrets set
@@ -260,7 +260,7 @@ The image builds against the released Juice packages on nuget.org. `--build-arg 
 
 | Port | Protocol | Serves |
 |---|---|---|
-| 8080 | HTTP/2 only (no TLS) | gRPC `LogBatch` and `Log`: point the apps' `Audit:Grpc:Address` here |
+| 8080 | HTTP/2 only (no TLS, see [TLS](#tls)) | gRPC `LogBatch` and `Log`: point the apps' `Audit:Grpc:Address` here |
 | 8081 | HTTP/1.1 | `/health/live`, `/health/ready` (the audit database answers), the read API when enabled. The read API is kept to this port only while `Kestrel:Endpoints:Http:Url` names it, as the image does; otherwise it answers on every port and the collector logs a warning |
 
 | Setting | Default | |
@@ -283,6 +283,37 @@ The image builds against the released Juice packages on nuget.org. `--build-arg 
 
 A setting that can't work (no provider, no connection string, a read API with no sign-in) stops the collector at
 startup with a message naming each key.
+
+### TLS
+
+The image serves gRPC on 8080 without TLS. The API key and the records cross the network in clear text, which is
+acceptable only inside a private network, such as one host or one Docker network. Anywhere else, use TLS in one of two
+ways. Neither needs a new CA when the organisation already has certificates.
+
+**At the collector**, with Kestrel's own settings: mount a certificate (PFX, or PEM with `Certificate:KeyPath`) and
+point the gRPC endpoint at it.
+
+```bash
+Kestrel__Endpoints__Grpc__Url=https://+:8443
+Kestrel__Endpoints__Grpc__Protocols=Http2
+Kestrel__Endpoints__Grpc__Certificate__Path=/certs/collector.pfx
+Kestrel__Endpoints__Grpc__Certificate__Password=<from a secret>
+```
+
+Publish 8443 instead of 8080, and set the apps' `Audit:Grpc:Address` to `https://<collector host>:8443`. The
+certificate's name must match that host.
+
+**At a proxy you already run** (nginx, Traefik, an ingress): end TLS there and forward gRPC to port 8080 as HTTP/2
+without TLS, for example nginx `grpc_pass grpc://audit-collector:8080;`. Don't publish 8080, so only the proxy reaches it.
+
+**On the app side:** the apps check the certificate against the machine's trusted roots, and there is no setting for a
+CA file.
+- A certificate from a public CA, or from a company CA the machines already trust, needs nothing more.
+- With a private CA, add the CA to every app host's trust store. On Windows, that's *Trusted Root Certification
+  Authorities*. In a Linux image, copy it to `/usr/local/share/ca-certificates/` and run `update-ca-certificates`.
+
+Port 8081 (health, the read API) is plain HTTP as well. Before exposing it, put it behind the same proxy, or give
+`Kestrel:Endpoints:Http` an `https://` URL and a certificate the same way.
 
 Several collectors can read the same queue and write the same database: an id stored by one is skipped by the others.
 
