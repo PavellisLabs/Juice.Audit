@@ -63,18 +63,23 @@ namespace Juice.Audit.Scopes.Tests
             ReExecutedAs(log).Should().Be(order == Order.ErrorPageOnly ? "/error" : null);
         }
 
-        // Outside, UseAudit() runs before routing: it has no endpoint to mask a route value by, as without an error page.
+        // Outside, the error page middleware has left the request's own path but the error page's endpoint (or none).
         [Theory]
-        [InlineData(Order.Inside)]
-        [InlineData(Order.ErrorPageOnly)]
-        public async Task The_original_path_and_query_are_masked_Async(Order order)
+        [InlineData(Order.Outside, false)]
+        [InlineData(Order.Inside, false)]
+        [InlineData(Order.ErrorPageOnly, false)]
+        [InlineData(Order.Outside, true)]
+        [InlineData(Order.Inside, true)]
+        [InlineData(Order.ErrorPageOnly, true)]
+        public async Task The_original_path_and_query_are_masked_Async(Order order, bool exceptionHandler)
         {
-            var run = await RunAsync(order, exceptionHandler: false, "POST", "/reset/abc123?code=s");
+            var name = exceptionHandler ? "boom" : "reset";
+            var run = await RunAsync(order, exceptionHandler, "POST", $"/{name}/abc123?code=s", extraPattern: $"/{name}/{{token}}");
 
             var log = run.Records.Should().ContainSingle().Subject.AccessLog;
-            log.Request!.Path.Should().Be("/reset/***");
+            log.Request!.Path.Should().Be($"/{name}/***");
             log.Request.Query.Should().Be("?code=***");
-            log.Action.Should().Be("reset_***");
+            log.Action.Should().Be($"{name}_***");
             JsonConvert.SerializeObject(log).Should().NotContain("abc123");
         }
 
