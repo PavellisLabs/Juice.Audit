@@ -1,0 +1,176 @@
+using System.Diagnostics;
+using FluentAssertions;
+using Juice.Audit.AspNetCore.Extensions;
+using Juice.Audit.AspNetCore.Middleware;
+using Juice.Audit.Domain.AccessLogAggregate;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.Routing.Template;
+using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json;
+using static Juice.Audit.Scopes.Tests.AuditScopeFixture;
+
+namespace Juice.Audit.Scopes.Tests
+{
+    /// <summary>
+    /// An error page that re-executes the request (<c>UseStatusCodePagesWithReExecute</c>, <c>UseExceptionHandler</c>)
+    /// runs the pipeline again, so <c>UseAudit()</c> behind it can see the request twice.
+    /// </summary>
+    public class ReExecuteTests
+    {
+        /// <summary>Where <c>UseAudit()</c> sits, and whether it sees the first pass.</summary>
+        public enum Order
+        {
+            /// <summary>Before the error page middleware: one pass.</summary>
+            Outside,
+            /// <summary>Behind it, before the app: audits the first pass and the error page.</summary>
+            Inside,
+            /// <summary>Behind it and behind whatever fails the request: audits the error page only.</summary>
+            ErrorPageOnly
+        }
+
+        public static TheoryData<Order> Orders => new() { Order.Outside, Order.Inside, Order.ErrorPageOnly };
+
+        [Theory]
+        [MemberData(nameof(Orders))]
+        public async Task A_status_page_re_execute_is_one_record_of_the_original_request_Async(Order order)
+        {
+            var run = await RunAsync(order, exceptionHandler: false, "POST", "/missing?x=1");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Method.Should().Be("POST");
+            log.Request.Path.Should().Be("/missing");
+            log.Request.Query.Should().Be("?x=1");
+            log.Action.Should().Be("missing");
+            log.Response!.Status.Should().Be(404);
+            ReExecutedAs(log).Should().Be(order == Order.ErrorPageOnly ? "/error/404" : null);
+        }
+
+        [Theory]
+        [MemberData(nameof(Orders))]
+        public async Task An_exception_handler_re_execute_is_one_record_of_the_original_request_Async(Order order)
+        {
+            var run = await RunAsync(order, exceptionHandler: true, "POST", "/boom?x=1");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/boom");
+            log.Request.Query.Should().Be("?x=1");
+            log.Action.Should().Be("boom");
+            log.Response!.Status.Should().Be(500);
+            log.Response.Msg.Should().Be(order == Order.Outside ? null : "boom");
+            ReExecutedAs(log).Should().Be(order == Order.ErrorPageOnly ? "/error" : null);
+        }
+
+        // Outside, UseAudit() runs before routing: it has no endpoint to mask a route value by, as without an error page.
+        [Theory]
+        [InlineData(Order.Inside)]
+        [InlineData(Order.ErrorPageOnly)]
+        public async Task The_original_path_and_query_are_masked_Async(Order order)
+        {
+            var run = await RunAsync(order, exceptionHandler: false, "POST", "/reset/abc123?code=s");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/reset/***");
+            log.Request.Query.Should().Be("?code=***");
+            log.Action.Should().Be("reset_***");
+            JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        [Fact]
+        public async Task A_failure_before_UseAudit_is_recorded_masked_with_its_exception_Async()
+        {
+            var run = await RunAsync(Order.ErrorPageOnly, exceptionHandler: true, "POST", "/boom/abc123?code=s",
+                extraPattern: "/boom/{token}");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/boom/***");
+            log.Request.Query.Should().Be("?code=***");
+            log.Response!.Msg.Should().Be("boom");
+            JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        [Fact]
+        public async Task The_exclusion_of_the_original_path_applies_to_the_error_page_Async()
+        {
+            var run = await RunAsync(Order.ErrorPageOnly, exceptionHandler: false, "POST", "/missing?x=1",
+                filter: o => o.Exclude("/missing"));
+
+            run.Records.Should().BeEmpty();
+        }
+
+        [Theory]
+        [MemberData(nameof(Orders))]
+        public async Task A_request_without_re_execute_is_unchanged_Async(Order order)
+        {
+            var run = await RunAsync(order, exceptionHandler: false, "POST", "/ok?x=1");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/ok");
+            log.Request.Query.Should().Be("?x=1");
+            log.Response!.Status.Should().Be(200);
+            ReExecutedAs(log).Should().BeNull();
+        }
+
+        private static string? ReExecutedAs(AccessLog log) => log.Metadata["ReExecutedAs"]?.ToString();
+
+        private static readonly string[] Patterns = { "/ok", "/reset/{token}", "/error/{status}", "/error", "/boom", "/missing" };
+
+        private sealed record Run(List<Saved> Records, bool AccessorReused);
+
+        /// <summary>
+        /// An app: the error page middleware, routing, <c>UseAudit()</c> and an endpoint behaviour that answers 404
+        /// for <c>/missing</c> and <c>/reset/*</c> and throws for <c>/boom</c>; the error page answers 200.
+        /// </summary>
+        private static async Task<Run> RunAsync(Order order, bool exceptionHandler, string method, string pathAndQuery, string? extraPattern = default,
+            Action<AuditFilterOptions>? filter = default)
+        {
+            using var provider = Build(extra: s => s.AddMetrics().AddSingleton(new DiagnosticListener("test")));
+            var app = new ApplicationBuilder(provider);
+            var accessors = new List<IAuditContextAccessor>();
+            if (order == Order.Outside) { app.UseAudit("test", filter); }
+            if (exceptionHandler) { app.UseExceptionHandler("/error"); }
+            else { app.UseStatusCodePagesWithReExecute("/error/{0}"); }
+            app.Use((context, next) =>
+            {
+                foreach (var pattern in extraPattern == null ? Patterns : Patterns.Prepend(extraPattern))
+                {
+                    var values = new RouteValueDictionary();
+                    if (new TemplateMatcher(TemplateParser.Parse(pattern), new()).TryMatch(context.Request.Path, values))
+                    {
+                        context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(pattern), 0, null, null));
+                        foreach (var (k, v) in values) { context.Request.RouteValues[k] = v; }
+                        break;
+                    }
+                }
+                return next(context);
+            });
+            Task Behave(HttpContext context, RequestDelegate next)
+            {
+                accessors.Add(context.RequestServices.GetRequiredService<IAuditContextAccessor>());
+                var path = context.Request.Path.Value!;
+                if (path.StartsWith("/boom")) { throw new InvalidOperationException("boom"); }
+                if (path.StartsWith("/missing") || path.StartsWith("/reset")) { context.Response.StatusCode = 404; return Task.CompletedTask; }
+                return next(context);
+            }
+            if (order == Order.ErrorPageOnly) { app.Use(Behave); app.UseAudit("test", filter); }
+            else
+            {
+                if (order == Order.Inside) { app.UseAudit("test", filter); }
+                app.Use(Behave);
+            }
+            app.Run(_ => Task.CompletedTask);
+            var pipeline = app.Build();
+
+            using var scope = provider.CreateScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Method = method;
+            var q = pathAndQuery.IndexOf('?');
+            http.Request.Path = q < 0 ? pathAndQuery : pathAndQuery[..q];
+            http.Request.QueryString = q < 0 ? default : new QueryString(pathAndQuery[q..]);
+            try { await pipeline(http); } catch (InvalidOperationException) { }
+            return new Run(provider.Records(), accessors.Count > 0 && accessors.Distinct().Count() == 1);
+        }
+    }
+}
