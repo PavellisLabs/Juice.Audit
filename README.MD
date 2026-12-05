@@ -55,6 +55,13 @@ code. Where `UseAudit()` sits decides which pass it audits:
   exception, and the metadata `ReExecutedAs` holds the error page's path, for example `/error/404`;
 - in front of it: the request is seen once, as before.
 
+When the error page pass is the one recorded and the original endpoint is not known (the request failed before routing,
+and always on net6.0 for status code pages), the path is stored with every segment after the first replaced by `***`.
+
+The stored status of an exception is 500 when `UseAudit()` sits inside `UseExceptionHandler`, even if the handler then
+answers another status. Put `UseAudit()` outside the handler to record the final status (it then has no exception
+message).
+
 Prefer `UseStatusCodePagesWithReExecute` to `UseStatusCodePagesWithRedirects`: a redirect makes the browser send a
 second, separate request to the error page, which is recorded as a request of its own. Keep it out of the records with
 `options.Exclude("/error/*")`.
