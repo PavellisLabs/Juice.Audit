@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.Routing.Template;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
@@ -253,15 +254,16 @@ namespace Juice.Audit.AspNetCore.Middleware
                 return null;
             }
             string path;
-            if (original.Endpoint is RouteEndpoint { RoutePattern: var pattern })
+            var endpoint = original.Endpoint as RouteEndpoint;
+            if (endpoint != null && Matches(endpoint.RoutePattern, original.Path))
             {
                 if (secrets.Count == 0)
                 {
                     return null;
                 }
-                path = MaskPath(pattern, original.Path, secrets);
+                path = MaskPath(endpoint.RoutePattern, original.Path, secrets);
             }
-            else if (original.ReExecutedAs != null)
+            else if (endpoint != null || original.ReExecutedAs != null)
             {
                 path = new PathString(string.Join('/', (original.Path.Value ?? string.Empty).Split('/')
                     .Select((s, i) => i < 2 || s.Length == 0 ? s : AuditFilterOptions.Mask))).ToString();
@@ -271,6 +273,28 @@ namespace Juice.Audit.AspNetCore.Middleware
                 return null;
             }
             return path == request.Path ? null : path;
+        }
+
+        /// <summary>
+        /// Whether the endpoint is the one of the path: an error page middleware that unwound has left the error
+        /// page's endpoint behind. A path base in front of the route is allowed for.
+        /// </summary>
+        private static bool Matches(RoutePattern pattern, PathString path)
+        {
+            if (pattern.RawText == null)
+            {
+                return true;
+            }
+            var matcher = new TemplateMatcher(TemplateParser.Parse(pattern.RawText), new RouteValueDictionary(pattern.Defaults));
+            var text = string.IsNullOrEmpty(path.Value) ? "/" : path.Value;
+            for (var i = text.IndexOf('/'); i >= 0; i = text.IndexOf('/', i + 1))
+            {
+                if (matcher.TryMatch(new PathString(text[i..]), new RouteValueDictionary()))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
