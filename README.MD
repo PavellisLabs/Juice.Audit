@@ -41,6 +41,24 @@ The query of a recorded `Referer` header is masked the same way. Values in the U
 not masked in the record's path, and JSON bodies are never read. Masking is by name: a secret nested inside another
 parameter's value (`returnUrl=%2Fcb%3Fcode%3Dabc`) is not masked, and exception messages are stored as thrown.
 
+### Error pages
+
+`UseStatusCodePagesWithReExecute` and `UseExceptionHandler` run the pipeline a second time for the error page, so
+`UseAudit()` placed behind them sees one request twice. It records the request once, as the app received it: the
+original method, path, query, route values and action, with the sensitive values masked as above, and the final status
+code. Where `UseAudit()` sits decides which pass it audits:
+
+- behind the error page middleware and behind whatever failed the request (the usual case when the status comes from
+  the endpoint): the first pass is recorded, with the exception if there was one; the error page is not recorded;
+- behind the error page middleware, but the request failed before reaching `UseAudit()` (a 401 or 404 from an earlier
+  middleware, an exception thrown before it): the error page pass is recorded, with the original request and the
+  exception, and the metadata `ReExecutedAs` holds the error page's path, for example `/error/404`;
+- in front of it: the request is seen once, as before.
+
+Prefer `UseStatusCodePagesWithReExecute` to `UseStatusCodePagesWithRedirects`: a redirect makes the browser send a
+second, separate request to the error page, which is recorded as a request of its own. Keep it out of the records with
+`options.Exclude("/error/*")`.
+
 ## Trace id
 
 Every access log (`Req_TraceId`) and data change (`TraceId`) records the W3C trace id of the request that wrote it:
