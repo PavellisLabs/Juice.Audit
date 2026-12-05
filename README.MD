@@ -301,19 +301,23 @@ Kestrel__Endpoints__Grpc__Certificate__Password=<from a secret>
 ```
 
 Publish 8443 instead of 8080, and set the apps' `Audit:Grpc:Address` to `https://<collector host>:8443`. The
-certificate's name must match that host.
+certificate's name must match that host. The image runs as a non-root user (`APP_UID`, 1654), so the mounted files must
+be readable by it. Kestrel reads the certificate at startup: restart the collector after renewing it.
 
 **At a proxy you already run** (nginx, Traefik, an ingress): end TLS there and forward gRPC to port 8080 as HTTP/2
 without TLS, for example nginx `grpc_pass grpc://audit-collector:8080;`. Don't publish 8080, so only the proxy reaches it.
 
-**On the app side:** the apps check the certificate against the machine's trusted roots, and there is no setting for a
-CA file.
+**On the app side:** the apps check the certificate against the machine's trusted roots, and there is no
+`Audit:Grpc` key for a CA file.
 - A certificate from a public CA, or from a company CA the machines already trust, needs nothing more.
-- With a private CA, add the CA to every app host's trust store. On Windows, that's *Trusted Root Certification
-  Authorities*. In a Linux image, copy it to `/usr/local/share/ca-certificates/` and run `update-ca-certificates`.
+- With a private CA, add the CA to every app host's trust store. On Windows, that's the Local Machine store's
+  *Trusted Root Certification Authorities*. On Linux, either set `SSL_CERT_FILE` to a bundle that includes the CA,
+  which needs no image rebuild, or copy the CA to `/usr/local/share/ca-certificates/` and run `update-ca-certificates`
+  (the `ca-certificates` package on Alpine).
 
-Port 8081 (health, the read API) is plain HTTP as well. Before exposing it, put it behind the same proxy, or give
-`Kestrel:Endpoints:Http` an `https://` URL and a certificate the same way.
+Port 8081 (health, the read API) is plain HTTP as well. Before exposing it, put it behind the same proxy. Giving
+`Kestrel:Endpoints:Http` an `https://` URL instead breaks the image's health check, which calls
+`http://127.0.0.1:8081/health/ready`, so override the health check too.
 
 Several collectors can read the same queue and write the same database: an id stored by one is skipped by the others.
 
