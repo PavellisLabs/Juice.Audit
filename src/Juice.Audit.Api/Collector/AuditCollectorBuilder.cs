@@ -12,7 +12,7 @@ namespace Juice.Audit.Collector
 
         /// <summary>
         /// Adds <typeparamref name="T"/>, scoped, to the processors every new record goes through, in
-        /// <see cref="IAuditRecordProcessor.Order"/> with the built-ins (100 and 200).
+        /// <see cref="IAuditRecordProcessor.Order"/> with the built-ins (100, 150 and 200).
         /// </summary>
         public AuditCollectorBuilder AddProcessor<T>() where T : class, IAuditRecordProcessor
         {
