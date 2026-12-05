@@ -113,25 +113,73 @@ namespace Juice.Audit.Scopes.Tests
             ReExecutedAs(log).Should().BeNull();
         }
 
+        [Fact]
+        public async Task A_route_value_is_masked_when_UseAudit_runs_before_routing_Async()
+        {
+            using var provider = Build(extra: s => s.AddMetrics().AddRouting().AddSingleton(new DiagnosticListener("test")));
+            var app = new ApplicationBuilder(provider);
+            app.UseAudit("test");
+            app.UseRouting();
+            app.UseEndpoints(e => e.MapPost("/reset/{token}", (HttpContext c) => { c.Response.StatusCode = 404; }));
+            var pipeline = app.Build();
+            using var scope = provider.CreateScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Method = "POST";
+            http.Request.Path = "/reset/abc123";
+            http.Request.QueryString = new QueryString("?code=s");
+
+            await pipeline(http);
+
+            var log = provider.Records().Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/reset/***");
+            log.Request.Query.Should().Be("?code=***");
+            log.Action.Should().Be("reset_***");
+        }
+
+        [Fact]
+        public async Task Without_the_original_endpoint_every_segment_after_the_first_is_masked_Async()
+        {
+            var run = await RunAsync(Order.ErrorPageOnly, exceptionHandler: false, "POST", "/missing/abc123?code=s");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/missing/***");
+            log.Request.Query.Should().Be("?code=***");
+            log.Action.Should().Be("missing_***");
+            ReExecutedAs(log).Should().Be("/error/404");
+            JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        [Fact]
+        public async Task An_error_page_that_fails_too_keeps_the_original_exception_and_endpoint_Async()
+        {
+            var run = await RunAsync(Order.ErrorPageOnly, exceptionHandler: false, "POST", "/boom/abc123?x=1",
+                extraPattern: "/boom/{token}", nested: true);
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/boom/***");
+            log.Request.Query.Should().Be("?x=1");
+            log.Response!.Msg.Should().Be("boom");
+            ReExecutedAs(log).Should().Be("/error/404");
+        }
+
         private static string? ReExecutedAs(AccessLog log) => log.Metadata["ReExecutedAs"]?.ToString();
 
         private static readonly string[] Patterns = { "/ok", "/reset/{token}", "/error/{status}", "/error", "/boom", "/missing" };
 
-        private sealed record Run(List<Saved> Records, bool AccessorReused);
+        private sealed record Run(List<Saved> Records);
 
         /// <summary>
         /// An app: the error page middleware, routing, <c>UseAudit()</c> and an endpoint behaviour that answers 404
         /// for <c>/missing</c> and <c>/reset/*</c> and throws for <c>/boom</c>; the error page answers 200.
         /// </summary>
-        private static async Task<Run> RunAsync(Order order, bool exceptionHandler, string method, string pathAndQuery, string? extraPattern = default,
+        private static async Task<Run> RunAsync(Order order, bool exceptionHandler, string method, string pathAndQuery, string? extraPattern = default, bool nested = false,
             Action<AuditFilterOptions>? filter = default)
         {
             using var provider = Build(extra: s => s.AddMetrics().AddSingleton(new DiagnosticListener("test")));
             var app = new ApplicationBuilder(provider);
-            var accessors = new List<IAuditContextAccessor>();
             if (order == Order.Outside) { app.UseAudit("test", filter); }
-            if (exceptionHandler) { app.UseExceptionHandler("/error"); }
-            else { app.UseStatusCodePagesWithReExecute("/error/{0}"); }
+            if (exceptionHandler || nested) { app.UseExceptionHandler("/error"); }
+            if (!exceptionHandler) { app.UseStatusCodePagesWithReExecute("/error/{0}"); }
             app.Use((context, next) =>
             {
                 foreach (var pattern in extraPattern == null ? Patterns : Patterns.Prepend(extraPattern))
@@ -148,8 +196,8 @@ namespace Juice.Audit.Scopes.Tests
             });
             Task Behave(HttpContext context, RequestDelegate next)
             {
-                accessors.Add(context.RequestServices.GetRequiredService<IAuditContextAccessor>());
                 var path = context.Request.Path.Value!;
+                if (nested && path == "/error") { context.Response.StatusCode = 404; return Task.CompletedTask; }
                 if (path.StartsWith("/boom")) { throw new InvalidOperationException("boom"); }
                 if (path.StartsWith("/missing") || path.StartsWith("/reset")) { context.Response.StatusCode = 404; return Task.CompletedTask; }
                 return next(context);
@@ -170,7 +218,7 @@ namespace Juice.Audit.Scopes.Tests
             http.Request.Path = q < 0 ? pathAndQuery : pathAndQuery[..q];
             http.Request.QueryString = q < 0 ? default : new QueryString(pathAndQuery[q..]);
             try { await pipeline(http); } catch (InvalidOperationException) { }
-            return new Run(provider.Records(), accessors.Count > 0 && accessors.Distinct().Count() == 1);
+            return new Run(provider.Records());
         }
     }
 }
