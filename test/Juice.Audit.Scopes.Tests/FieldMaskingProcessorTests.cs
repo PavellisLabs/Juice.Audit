@@ -32,7 +32,7 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = services.BuildServiceProvider();
             using var scope = provider.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IRequestHandler<SaveAuditBatchCommand, AuditBatchResult>>()
-                .Handle(new SaveAuditBatchCommand(new[] { new AuditBatchItem(access) }), default);
+                .Handle(new SaveAuditBatchCommand(new[] { new AuditBatchItem(access) }), TestContext.Current.CancellationToken);
             return store.AccessLogs.Should().ContainSingle().Subject;
         }
 
@@ -73,6 +73,51 @@ namespace Juice.Audit.Scopes.Tests
             stored.Metadata["Truncated"]!["Req_Data"]!.Value<int>().Should().BeLessThan(body.Length, "the masked body is what is cut");
         }
 
+        [Fact(DisplayName = "A Referer cut to the column's length, so no longer JSON, is still masked")]
+        public async Task Cut_referer_is_masked_Async()
+        {
+            var cut = "{\"Accept\":[\"*/*\"],\"Referer\":[\"https://id.example/cb?state=z&code=SECRET";
+
+            var stored = await StoreAsync(Access(headers: cut));
+
+            stored.Request!.Headers.Should().Be("{\"Accept\":[\"*/*\"],\"Referer\":[\"https://id.example/cb?state=z&code=***");
+        }
+
+        [Fact(DisplayName = "A mask that makes the query or headers longer is cut to the column's length")]
+        public async Task Growing_masks_stay_within_the_column_Async()
+        {
+            var query = "?code=1&pad=" + new string('p', 2048 - 12);
+            var headers = "{\"Referer\":[\"https://x.example/?code=1&" + new string('p', 2048 - 40);
+
+            var stored = await StoreAsync(Access(query: query, headers: headers));
+
+            stored.Request!.Query.Should().HaveLength(2048).And.StartWith("?code=***&pad=");
+            stored.Request.Headers.Should().HaveLength(2048).And.Contain("?code=***&");
+        }
+
+        [Theory(DisplayName = "A query without its leading question mark is masked too")]
+        [InlineData("access_token=x&page=2", "access_token=***&page=2")]
+        [InlineData("?access_token=x&page=2", "?access_token=***&page=2")]
+        public async Task Query_without_question_mark_is_masked_Async(string query, string expected)
+        {
+            var stored = await StoreAsync(Access(query: query));
+
+            stored.Request!.Query.Should().Be(expected);
+        }
+
+        [Fact(DisplayName = "A large body, and one nested deeper than 64 levels, are masked")]
+        public async Task Large_and_deep_bodies_are_masked_Async()
+        {
+            var large = "{" + string.Join(",", Enumerable.Range(0, 200_000).Select(i => $"\"k{i}\":\"v\"")) + ",\"password\":\"p\"}";
+            var deep = "{\"deep\":" + new string('[', 100) + new string(']', 100) + ",\"password\":[\"p\"]}";
+
+            var storedLarge = await StoreAsync(Access(body: large), maxBodyLength: 10_000_000);
+            var storedDeep = await StoreAsync(Access(body: deep));
+
+            storedLarge.Request!.Data.Should().EndWith(",\"password\":\"***\"}").And.Contain("\"k199999\":\"v\"");
+            storedDeep.Request!.Data.Should().Be("{\"deep\":" + new string('[', 100) + new string(']', 100) + ",\"password\":[\"***\"]}");
+        }
+
         [Fact(DisplayName = "A record that is already masked keeps its strings, the same instances")]
         public async Task Masked_record_is_unchanged_Async()
         {
@@ -82,7 +127,7 @@ namespace Juice.Audit.Scopes.Tests
             var access = Access(body, query, headers);
             var processor = new FieldMaskingProcessor(Options.Create(new AuditCollectorOptions()));
 
-            await processor.ProcessAsync(new AuditRecordEnvelope(access), default);
+            await processor.ProcessAsync(new AuditRecordEnvelope(access), TestContext.Current.CancellationToken);
 
             access.Request!.Data.Should().BeSameAs(body);
             access.Request.Query.Should().BeSameAs(query);

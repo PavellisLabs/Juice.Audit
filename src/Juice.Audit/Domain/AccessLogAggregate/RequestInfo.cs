@@ -54,10 +54,11 @@ namespace Juice.Audit.Domain.AccessLogAggregate
         public void Rewrite(string? data, string? headers)
         {
             Data = data;
-            Headers = headers;
+            Headers = Validatable.TrimExceededLength(headers, LengthConstants.ShortDescriptionLength);
         }
 
-        public void RewriteQuery(string? query) => Query = query;
+        public void RewriteQuery(string? query)
+            => Query = Validatable.TrimExceededLength(query, LengthConstants.ShortDescriptionLength);
 
         protected override IEnumerable<object> GetEqualityComponents() => new []{TraceId};
     }
