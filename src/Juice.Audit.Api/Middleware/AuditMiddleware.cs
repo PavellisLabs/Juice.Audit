@@ -303,6 +303,13 @@ namespace Juice.Audit.AspNetCore.Middleware
                 auditContextAccessor.AuditContext.SetTenant(GetTenantId(context));
                 tracker.Checkpoint("SetTenant");
             }
+            // An exception leaving the pipeline has not set a status yet: the exception handler outside
+            // UseAudit() (or the server) answers 500 once it unwinds, so record that rather than the 200 default.
+            var status = context.RequestAborted.IsCancellationRequested
+                ? _filter.RequestAbortedStatusCode
+                : ex != null && !context.Response.HasStarted
+                    ? StatusCodes.Status500InternalServerError
+                    : context.Response.StatusCode;
             var record = auditContextAccessor.AuditContext.AccessRecord;
             var secrets = SensitiveRouteValues(context);
             var maskedPath = MaskedPath(context, secrets, record.Request);
@@ -310,7 +317,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 record.Request!.MaskPath(maskedPath);
                 // The rule's action and groups came from the raw path: match the masked one instead.
-                _filter.IsMatch(maskedPath, context.Request.Method, out var maskedRule, out var maskedAction, out routeValues);
+                _filter.IsMatch(maskedPath, context.Request.Method, status, out var maskedRule, out var maskedAction, out routeValues);
                 action = string.IsNullOrEmpty(action) ? null : maskedAction;
             }
             var dict = new Dictionary<string, object>();
@@ -360,14 +367,6 @@ namespace Juice.Audit.AspNetCore.Middleware
                 {
                     responseInfo.TrySetMessage("Request aborted");
                 }
-
-                // An exception leaving the pipeline has not set a status yet: the exception handler outside
-                // UseAudit() (or the server) answers 500 once it unwinds, so record that rather than the 200 default.
-                var status = context.RequestAborted.IsCancellationRequested
-                    ? _filter.RequestAbortedStatusCode
-                    : ex != null && !context.Response.HasStarted
-                        ? StatusCodes.Status500InternalServerError
-                        : context.Response.StatusCode;
 
                 responseInfo.SetResponseInfo(status,
                     JsonConvert.SerializeObject(context.Response.Headers

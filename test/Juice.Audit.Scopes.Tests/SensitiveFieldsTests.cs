@@ -125,6 +125,19 @@ namespace Juice.Audit.Scopes.Tests
         }
 
         [Fact]
+        public async Task The_rule_is_matched_again_with_the_response_status_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}",
+                filter: o => o.Clear().Include("/reset/{id}").Include("/reset/*", new[] { 500 }));
+
+            var log = provider.Records().Single().AccessLog;
+            log.Action.Should().Be("reset_{id}");
+            log.Request!.Data.Should().Be("{\"id\":\"***\"}");
+        }
+
+        [Fact]
         public async Task An_action_named_by_the_app_is_kept_Async()
         {
             using var provider = Build();
