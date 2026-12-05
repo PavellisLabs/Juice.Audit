@@ -89,6 +89,40 @@ namespace Juice.Audit.Scopes.Tests
             provider.Records().Single().AccessLog.Action.Should().NotContain("abc123").And.Contain("***");
         }
 
+        [Theory]
+        [InlineData("/accounts/{id}/reset/{token}", "/accounts/5/reset/5839201", null, "accounts_{id}_reset_***")]
+        [InlineData("/users/{u}/reset/{token}", "/users/ab/reset/abcdef", "/users/{u}/reset/*", "users_{u}_reset_***")]
+        public async Task The_action_is_derived_from_the_masked_path_Async(string pattern, string path, string? rule, string expected)
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: path, pattern: pattern, filter: rule == null ? null : o => o.Clear().Include(rule));
+
+            provider.Records().Single().AccessLog.Action.Should().Be(expected);
+        }
+
+        [Fact]
+        public async Task Filter_group_holding_a_secret_inside_a_segment_is_masked_in_the_data_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/k/1-abc/x", pattern: "/k/{a}-{token}/x",
+                filter: o => o.Clear().Include("/k/{seg}/x"));
+
+            provider.Records().Single().AccessLog.Request!.Data.Should().Be("{\"seg\":\"***\"}");
+        }
+
+        [Fact]
+        public async Task Path_base_without_literal_segments_does_not_leave_the_secret_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/app/t1/s3cr3tval", pattern: "/{tenant}/{token}/{page?}",
+                routeValues: new() { ["tenant"] = "t1", ["token"] = "s3cr3tval" });
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/app/***/***");
+        }
+
         [Fact]
         public async Task Route_value_under_a_filter_groups_name_is_masked_in_the_data_Async()
         {
