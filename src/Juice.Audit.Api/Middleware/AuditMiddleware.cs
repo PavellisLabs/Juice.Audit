@@ -232,7 +232,8 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// The path and the action derived from it are recorded before routing runs, so a secret route value
         /// (<c>/reset/{token}</c>) is masked here, once the endpoint is known.
         /// </summary>
-        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context, List<string> secrets)
+        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context, List<string> secrets,
+            bool ruleNamedAction)
         {
             if (auditContext.AccessRecord.Request is not { } request
                 || context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern }
@@ -241,18 +242,19 @@ namespace Juice.Audit.AspNetCore.Middleware
                 return;
             }
             var path = MaskPath(pattern, context.Request.Path, secrets);
-            if (path != request.Path)
+            if (path == request.Path)
             {
-                request.MaskPath(path);
+                return;
             }
+            request.MaskPath(path);
 
-            // Also what a filter rule named from the raw path. A catch-all value's slashes are underscores there.
-            var action = secrets.Aggregate(auditContext.AccessRecord.Action,
-                (a, s) => a.Replace(s, AuditFilterOptions.Mask).Replace(s.Replace('/', '_'), AuditFilterOptions.Mask));
-            if (action != auditContext.AccessRecord.Action)
+            // The action was derived from the raw path (by the middleware, or by a filter rule): derive it again.
+            string? action = null;
+            if (ruleNamedAction)
             {
-                auditContext.SetAction(action);
+                _filter.IsMatch(path, context.Request.Method, out _, out action, out _);
             }
+            auditContext.SetAction(action ?? StringUtils.PathToAction(new PathString(path).GetPathComponents().path)!);
         }
 
         /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
@@ -266,7 +268,8 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// <returns>The path in the form it is stored in.</returns>
         private string MaskPath(RoutePattern pattern, PathString path, List<string> secrets)
         {
-            var requestSegments = (path.Value ?? string.Empty).Split('/').Skip(1).ToArray();
+            var text = path.Value ?? string.Empty;
+            var requestSegments = text.Split('/').Skip(1).ToArray();
             var segments = pattern.PathSegments;
             var hasCatchAll = segments[^1].Parts.Any(p => p is RoutePatternParameterPart { IsCatchAll: true });
             // An omitted trailing optional parameter leaves fewer segments; a path base or trailing slash leaves
@@ -286,11 +289,11 @@ namespace Juice.Audit.AspNetCore.Middleware
                         break;
                     }
                 }
-                return new PathString("/" + string.Join('/', masked)).ToString();
+                text = "/" + string.Join('/', masked);
             }
 
-            return new PathString(secrets.Aggregate(path.Value ?? string.Empty, (p, s) => p.Replace(s, AuditFilterOptions.Mask)))
-                .ToString();
+            // Also the walk's backstop: a path base without literals can shift which segment is which.
+            return new PathString(secrets.Aggregate(text, (p, s) => p.Replace(s, AuditFilterOptions.Mask))).ToString();
         }
 
         private static bool LiteralsMatch(RoutePatternPathSegment segment, string requestSegment)
@@ -330,7 +333,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                         if (!dict.ContainsKey(kvp.Key))
                         {
                             // A filter rule may group the same value under another name than the endpoint's parameter.
-                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) || secrets.Contains(kvp.Value)
+                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) || secrets.Any(kvp.Value.Contains)
                                 ? AuditFilterOptions.Mask : kvp.Value);
                         }
                     }
@@ -347,7 +350,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 auditContextAccessor.AuditContext.SetAction(action);
             }
-            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context, secrets);
+            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context, secrets, !string.IsNullOrEmpty(action));
 
             auditContextAccessor.AuditContext.UpdateResponseInfo(responseInfo =>
             {
