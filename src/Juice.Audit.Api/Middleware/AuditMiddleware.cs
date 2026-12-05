@@ -8,6 +8,7 @@ using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Measurement;
 using Juice.Measurement.Internal;
 using Juice.MultiTenant;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -52,6 +53,13 @@ namespace Juice.Audit.AspNetCore.Middleware
                 await _next(context);
                 return;
             }
+            // An error page re-executes the request through the pipeline: a first pass has audited it already.
+            if (!context.Items.TryAdd(AuditedKey, true))
+            {
+                await _next(context);
+                return;
+            }
+            var original = Original.Of(context);
             using var auditContextAccessor = context.RequestServices.GetRequiredService<IAuditContextAccessor>();
             var logger = context.RequestServices.GetRequiredService<ILogger<AuditMiddleware>>();
 
@@ -60,7 +68,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             var activity = Activity.Current;
             try
             {
-                InitAuditContext(auditContextAccessor, context);
+                InitAuditContext(auditContextAccessor, context, original);
                 tracker.Checkpoint("InitAuditContext");
                 if(logger.IsEnabled(LogLevel.Debug))
                 {
@@ -74,7 +82,7 @@ namespace Juice.Audit.AspNetCore.Middleware
 
             try
             {
-                PreRequestCollectInfo(auditContextAccessor, tracker, context, activity);
+                PreRequestCollectInfo(auditContextAccessor, tracker, context, activity, original);
             }
             catch (Exception ex)
             {
@@ -104,8 +112,9 @@ namespace Juice.Audit.AspNetCore.Middleware
 
                 var isRequested = auditContextAccessor.AuditContext.IsRequestedForAccessLog(status);
                 var rule = string.Empty;
-                var isFilterMatched = _filter.IsMatch(context.Request.Path, context.Request.Method, status, out rule, out action, out routeValues);
+                var isFilterMatched = _filter.IsMatch(original.Path, context.Request.Method, status, out rule, out action, out routeValues);
                 isMatch = isRequested
+                    || original.Error != null
                     || auditContextAccessor.AuditContext.IsRequestedForAuditLog
                     || isTimeExceeded
                     || isMeasureRequested
@@ -127,7 +136,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                     isMeasureRequested, isTimeExceeded);
                 try
                 {
-                    PostRequestColllectInfo(auditContextAccessor, context, tracker, action, routeValues);
+                    PostRequestColllectInfo(auditContextAccessor, context, tracker, original, action, routeValues, original.Error);
                 }
                 catch (Exception ex)
                 {
@@ -139,7 +148,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 isMatch = true;
                 try
                 {
-                    PostRequestColllectInfo(auditContextAccessor, context, tracker, action, routeValues, ex);
+                    PostRequestColllectInfo(auditContextAccessor, context, tracker, original, action, routeValues, ex);
                 }
                 catch (Exception ex1)
                 {
@@ -179,21 +188,21 @@ namespace Juice.Audit.AspNetCore.Middleware
         }
 
         private void InitAuditContext(IAuditContextAccessor auditContextAccessor,
-            HttpContext context)
+            HttpContext context, Original original)
         {
-            auditContextAccessor.Init(DefaultAction(context.Request.Path),GetUser(context), GetTenantId(context));
+            auditContextAccessor.Init(DefaultAction(original.Path),GetUser(context), GetTenantId(context));
             context.Response.Headers.TryAdd("X-Trace-Id", GetTraceId(context));
         }
 
         private void CollectRequestInfo(IAuditContextAccessor auditContextAccessor,
-            HttpContext context, Activity? activity)
+            HttpContext context, Activity? activity, Original original)
         {
 
             var requestInfo = new RequestInfo(
                 context.Request.Method,
-                context.Request.Path,
+                original.Path,
                 default,
-                context.Request.QueryString.HasValue ? _filter.MaskQuery(context.Request.QueryString.Value!) : default,
+                original.Query.HasValue ? _filter.MaskQuery(original.Query.Value!) : default,
                 JsonConvert.SerializeObject(context.Request.Headers
                     .Where(h => _filter.IsReqHeaderMatch(h.Key))
                     .ToDictionary(x => x.Key, x => string.Equals(x.Key, "Referer", StringComparison.OrdinalIgnoreCase)
@@ -208,6 +217,10 @@ namespace Juice.Audit.AspNetCore.Middleware
             
             auditContextAccessor.AuditContext.SetRequestInfo(requestInfo);
             AuditRecorder.SetSpanId(auditContextAccessor.AuditContext, activity);
+            if (original.ReExecutedAs != null)
+            {
+                auditContextAccessor.AuditContext.AccessRecord.SetMetadata("ReExecutedAs", original.ReExecutedAs);
+            }
         }
 
         private void CollectServerInfo(IAuditContextAccessor auditContextAccessor)
@@ -215,10 +228,10 @@ namespace Juice.Audit.AspNetCore.Middleware
 
         private void PreRequestCollectInfo(IAuditContextAccessor auditContextAccessor,
             ITimeTracker tracker,
-            HttpContext context, Activity? activity)
+            HttpContext context, Activity? activity, Original original)
         {
             using var _ = tracker.BeginScope("PreRequestCollectInfo");
-            CollectRequestInfo(auditContextAccessor, context, activity);
+            CollectRequestInfo(auditContextAccessor, context, activity, original);
             tracker.Checkpoint("CollectRequestInfo");
             CollectServerInfo(auditContextAccessor);
             tracker.Checkpoint("CollectServerInfo");
@@ -232,22 +245,22 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// once the endpoint is known.
         /// </summary>
         /// <returns>The masked path, or <c>null</c> when it has nothing to mask.</returns>
-        private string? MaskedPath(HttpContext context, List<string> secrets, RequestInfo? request)
+        private string? MaskedPath(Original original, List<string> secrets, RequestInfo? request)
         {
             if (request == null || secrets.Count == 0
-                || context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern })
+                || original.Endpoint is not RouteEndpoint { RoutePattern: var pattern })
             {
                 return null;
             }
-            var path = MaskPath(pattern, context.Request.Path, secrets);
+            var path = MaskPath(pattern, original.Path, secrets);
             return path == request.Path ? null : path;
         }
 
         /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
-        private List<string> SensitiveRouteValues(HttpContext context)
-            => context.GetEndpoint() is RouteEndpoint { RoutePattern: var pattern }
+        private List<string> SensitiveRouteValues(Original original)
+            => original.Endpoint is RouteEndpoint { RoutePattern: var pattern }
                 ? pattern.Parameters.Where(p => _filter.IsSensitiveField(p.Name))
-                    .Select(p => context.Request.RouteValues[p.Name]?.ToString())
+                    .Select(p => original.RouteValues[p.Name]?.ToString())
                     .OfType<string>().Where(s => s.Length > 0).OrderByDescending(s => s.Length).ToList()
                 : new List<string>();
 
@@ -288,8 +301,8 @@ namespace Juice.Audit.AspNetCore.Middleware
                 : requestSegment.Contains(l.Content, StringComparison.OrdinalIgnoreCase));
 
         private void PostRequestColllectInfo(IAuditContextAccessor auditContextAccessor,
-            HttpContext context, ITimeTracker tracker, string? action, IDictionary<string, string>? routeValues,
-            Exception? ex = default)
+            HttpContext context, ITimeTracker tracker, Original original, string? action,
+            IDictionary<string, string>? routeValues, Exception? ex = default)
         {
             using var _ = tracker.BeginScope("PostRequestColllectInfo");
             if (auditContextAccessor.AuditContext.AccessRecord.User == null)
@@ -311,8 +324,8 @@ namespace Juice.Audit.AspNetCore.Middleware
                     ? StatusCodes.Status500InternalServerError
                     : context.Response.StatusCode;
             var record = auditContextAccessor.AuditContext.AccessRecord;
-            var secrets = SensitiveRouteValues(context);
-            var maskedPath = MaskedPath(context, secrets, record.Request);
+            var secrets = SensitiveRouteValues(original);
+            var maskedPath = MaskedPath(original, secrets, record.Request);
             if (maskedPath != null)
             {
                 record.Request!.MaskPath(maskedPath);
@@ -351,7 +364,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 auditContextAccessor.AuditContext.SetAction(action);
             }
             // The action the app named stays, unless it holds the secret.
-            else if (maskedPath != null && (record.Action == DefaultAction(context.Request.Path) || secrets.Any(record.Action.Contains)))
+            else if (maskedPath != null && (record.Action == DefaultAction(original.Path) || secrets.Any(record.Action.Contains)))
             {
                 auditContextAccessor.AuditContext.SetAction(DefaultAction(new PathString(maskedPath)));
             }
@@ -380,6 +393,38 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 auditContextAccessor.AuditContext.AccessRecord.Restricted();
                 tracker.Checkpoint("Restricted");
+            }
+        }
+
+        private const string AuditedKey = "Juice.Audit.Audited";
+
+        /// <summary>
+        /// The request as the app received it. An error page that re-executes it (status code pages, exception
+        /// handler) replaces the path, the query and the endpoint with its own, and keeps the originals in a feature.
+        /// </summary>
+        private sealed record Original(PathString Path, QueryString Query, Endpoint? Endpoint,
+            RouteValueDictionary RouteValues, string? ReExecutedAs = null, Exception? Error = null)
+        {
+            public static Original Of(HttpContext context)
+            {
+                var request = context.Request;
+                var reExecutedAs = request.Path.Value;
+                if (context.Features.Get<IStatusCodeReExecuteFeature>() is { } status)
+                {
+#if NET7_0_OR_GREATER
+                    return new(new PathString(status.OriginalPath), new QueryString(status.OriginalQueryString),
+                        status.Endpoint, status.RouteValues ?? new(), reExecutedAs);
+#else
+                    return new(new PathString(status.OriginalPath), new QueryString(status.OriginalQueryString),
+                        null, new(), reExecutedAs);
+#endif
+                }
+                if (context.Features.Get<IExceptionHandlerPathFeature>() is { } handled)
+                {
+                    return new(new PathString(handled.Path), request.QueryString,
+                        handled.Endpoint, handled.RouteValues ?? new(), reExecutedAs, handled.Error);
+                }
+                return new(request.Path, request.QueryString, context.GetEndpoint(), request.RouteValues);
             }
         }
 
