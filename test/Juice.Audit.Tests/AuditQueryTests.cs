@@ -23,6 +23,7 @@ namespace Juice.Audit.Tests
     /// The read API (<c>MapJuiceAudit()</c>) over a real database. Requires <c>ConnectionStrings__SqlServerConnection</c> /
     /// <c>ConnectionStrings__PostgreConnection</c>, like <see cref="MultiTenantDbContextTests"/>.
     /// </summary>
+    [Collection(DatabaseCollection.Name)]
     public class AuditQueryTests
     {
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

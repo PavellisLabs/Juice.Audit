@@ -12,6 +12,7 @@ using Newtonsoft.Json;
 
 namespace Juice.Audit.Tests
 {
+    [Collection(DatabaseCollection.Name)]
     public class IntegrationTest
         : IClassFixture<WebApplicationFactory<Program>>
     {

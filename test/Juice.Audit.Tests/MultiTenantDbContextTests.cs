@@ -15,6 +15,7 @@ namespace Juice.Audit.Tests
     /// Requires <c>ConnectionStrings:SqlServerConnection</c> / <c>ConnectionStrings:PostgreConnection</c>
     /// (environment variables <c>ConnectionStrings__SqlServerConnection</c> / <c>ConnectionStrings__PostgreConnection</c>).
     /// </summary>
+    [Collection(DatabaseCollection.Name)]
     public class MultiTenantDbContextTests
     {
         [IgnoreOnCITheory(DisplayName = "Audit records should be isolated per tenant")]

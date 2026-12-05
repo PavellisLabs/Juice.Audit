@@ -31,6 +31,7 @@ namespace Juice.Audit.Tests
     /// The gRPC exporter against an in-memory collector (T-EXPORT-3): batches with their ids, the unary fallback for a
     /// collector before 10.7, and the deadline that keeps a hanging collector from holding the worker.
     /// </summary>
+    [Collection(DatabaseCollection.Name)]
     public sealed class GrpcBatchTests
     {
         private static AccessLog Access() => new("action", "user");
