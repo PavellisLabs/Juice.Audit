@@ -207,7 +207,7 @@ access records too, and the data changes stay best effort until the app adds `Ad
 | | `RequireScope` | `false` | see below |
 | `Audit:Collector` | `RedactHeaders`, `RedactMask` | `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`; `***` | headers masked before storage, named in the record's `Redacted` metadata |
 | | `MaskFields` | `password`, `secret`, `token`, `code`, … (as `UseAudit()`) | names stored as `***` in a JSON request body's top-level keys, in `Req_Query` and in a `Referer`'s query, for apps older than 10.7.2; configuration adds, code replaces, empty turns it off |
-| | `UnmaskFields` | none | names kept as they are |
+| | `UnmaskFields` | none | names kept as they are. Separate from the apps' `UnmaskFields(...)`: mirror their exemptions here, or the collector masks them again |
 | | `MaxBodyLength` | 65 536 | longer bodies and errors are cut (`Truncated` metadata), and longer changes |
 
 A collector adds its own processors with `AddAuditCollector().AddProcessor<T>()` (`IAuditRecordProcessor`, run in
