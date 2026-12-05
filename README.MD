@@ -58,10 +58,13 @@ code. Where `UseAudit()` sits decides which pass it audits:
 When the error page pass is the one recorded and the original endpoint is not known (the request failed before routing,
 and always on net6.0 for status code pages), the path is stored with every segment after the first replaced by `***`.
 
-The stored status of an exception is 500 when `UseAudit()` sits inside `UseExceptionHandler`, even if the handler then
-answers another status. Put `UseAudit()` outside the handler to record the final status; it then has no exception
-message, and when the endpoint it sees is not the request's own (the error page's), path masking falls back to
-replacing every segment after the first with `***`.
+Put `UseAudit()` inside `UseExceptionHandler` and `UseStatusCodePagesWithReExecute` (after them in the pipeline). That
+order records the original request once, with full masking. The stored status of an exception is then 500, even if the
+handler answers another status.
+
+With `UseAudit()` outside them, the request is recorded once as before, with the final status, but a route value in the
+path is not masked when the request fails: the error middleware swaps the endpoint. Don't use that order for routes
+with secret parameters.
 
 Prefer `UseStatusCodePagesWithReExecute` to `UseStatusCodePagesWithRedirects`: a redirect makes the browser send a
 second, separate request to the error page, which is recorded as a request of its own. Keep it out of the records with

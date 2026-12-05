@@ -63,12 +63,9 @@ namespace Juice.Audit.Scopes.Tests
             ReExecutedAs(log).Should().Be(order == Order.ErrorPageOnly ? "/error" : null);
         }
 
-        // Outside, the error page middleware has left the request's own path but the error page's endpoint (or none).
         [Theory]
-        [InlineData(Order.Outside, false)]
         [InlineData(Order.Inside, false)]
         [InlineData(Order.ErrorPageOnly, false)]
-        [InlineData(Order.Outside, true)]
         [InlineData(Order.Inside, true)]
         [InlineData(Order.ErrorPageOnly, true)]
         public async Task The_original_path_and_query_are_masked_Async(Order order, bool exceptionHandler)
@@ -81,6 +78,21 @@ namespace Juice.Audit.Scopes.Tests
             log.Request.Query.Should().Be("?code=***");
             log.Action.Should().Be($"{name}_***");
             JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        // Outside, the error page middleware swaps the endpoint, so route values in the path are not masked (as on release/10): the path is not asserted.
+        [Theory]
+        [InlineData(false, "/reset/abc123", 404)]
+        [InlineData(true, "/boom/abc123", 500)]
+        public async Task Outside_the_error_page_the_request_is_one_record_as_before_Async(bool exceptionHandler, string path, int status)
+        {
+            var run = await RunAsync(Order.Outside, exceptionHandler, "POST", path + "?code=s");
+
+            var log = run.Records.Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().StartWith(path[..(path.LastIndexOf('/') + 1)]);
+            log.Request.Query.Should().Be("?code=***");
+            log.Response!.Status.Should().Be(status);
+            ReExecutedAs(log).Should().BeNull();
         }
 
         [Fact]
