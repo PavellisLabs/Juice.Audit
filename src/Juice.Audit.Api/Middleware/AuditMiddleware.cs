@@ -181,11 +181,7 @@ namespace Juice.Audit.AspNetCore.Middleware
         private void InitAuditContext(IAuditContextAccessor auditContextAccessor,
             HttpContext context)
         {
-            var (path, id) = context.Request.Path.GetPathComponents();
-
-            var action = StringUtils.PathToAction(path) ?? "Unknown";
-
-            auditContextAccessor.Init(action, GetUser(context), GetTenantId(context));
+            auditContextAccessor.Init(DefaultAction(context.Request.Path),GetUser(context), GetTenantId(context));
             context.Response.Headers.TryAdd("X-Trace-Id", GetTraceId(context));
         }
 
@@ -228,33 +224,23 @@ namespace Juice.Audit.AspNetCore.Middleware
             tracker.Checkpoint("CollectServerInfo");
         }
 
+        private static string DefaultAction(PathString path)
+            => StringUtils.PathToAction(path.GetPathComponents().path) ?? "Unknown";
+
         /// <summary>
-        /// The path and the action derived from it are recorded before routing runs, so a secret route value
-        /// (<c>/reset/{token}</c>) is masked here, once the endpoint is known.
+        /// The path is recorded before routing runs, so a secret route value (<c>/reset/{token}</c>) is masked
+        /// once the endpoint is known.
         /// </summary>
-        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context, List<string> secrets,
-            bool ruleNamedAction)
+        /// <returns>The masked path, or <c>null</c> when it has nothing to mask.</returns>
+        private string? MaskedPath(HttpContext context, List<string> secrets, RequestInfo? request)
         {
-            if (auditContext.AccessRecord.Request is not { } request
-                || context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern }
-                || !pattern.Parameters.Any(p => _filter.IsSensitiveField(p.Name)))
+            if (request == null || secrets.Count == 0
+                || context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern })
             {
-                return;
+                return null;
             }
             var path = MaskPath(pattern, context.Request.Path, secrets);
-            if (path == request.Path)
-            {
-                return;
-            }
-            request.MaskPath(path);
-
-            // The action was derived from the raw path (by the middleware, or by a filter rule): derive it again.
-            string? action = null;
-            if (ruleNamedAction)
-            {
-                _filter.IsMatch(path, context.Request.Method, out _, out action, out _);
-            }
-            auditContext.SetAction(action ?? StringUtils.PathToAction(new PathString(path).GetPathComponents().path)!);
+            return path == request.Path ? null : path;
         }
 
         /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
@@ -317,7 +303,16 @@ namespace Juice.Audit.AspNetCore.Middleware
                 auditContextAccessor.AuditContext.SetTenant(GetTenantId(context));
                 tracker.Checkpoint("SetTenant");
             }
+            var record = auditContextAccessor.AuditContext.AccessRecord;
             var secrets = SensitiveRouteValues(context);
+            var maskedPath = MaskedPath(context, secrets, record.Request);
+            if (maskedPath != null)
+            {
+                record.Request!.MaskPath(maskedPath);
+                // The rule's action and groups came from the raw path: match the masked one instead.
+                _filter.IsMatch(maskedPath, context.Request.Method, out var maskedRule, out var maskedAction, out routeValues);
+                action = string.IsNullOrEmpty(action) ? null : maskedAction;
+            }
             var dict = new Dictionary<string, object>();
             try
             {
@@ -332,9 +327,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                     {
                         if (!dict.ContainsKey(kvp.Key))
                         {
-                            // A filter rule may group the same value under another name than the endpoint's parameter.
-                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) || secrets.Any(kvp.Value.Contains)
-                                ? AuditFilterOptions.Mask : kvp.Value);
+                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) ? AuditFilterOptions.Mask : kvp.Value);
                         }
                     }
                 }
@@ -350,7 +343,11 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 auditContextAccessor.AuditContext.SetAction(action);
             }
-            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context, secrets, !string.IsNullOrEmpty(action));
+            // The action the app named stays, unless it holds the secret.
+            else if (maskedPath != null && (record.Action == DefaultAction(context.Request.Path) || secrets.Any(record.Action.Contains)))
+            {
+                auditContextAccessor.AuditContext.SetAction(DefaultAction(new PathString(maskedPath)));
+            }
 
             auditContextAccessor.AuditContext.UpdateResponseInfo(responseInfo =>
             {

@@ -112,6 +112,38 @@ namespace Juice.Audit.Scopes.Tests
             provider.Records().Single().AccessLog.Request!.Data.Should().Be("{\"seg\":\"***\"}");
         }
 
+        [Theory]
+        [InlineData("/k/{**token}", "/k/abc/def", "/k/{p1}/{p2}")]
+        [InlineData("/r/{token}", "/r/abc-def", "/r/{x}-{y}")]
+        public async Task A_secret_split_across_filter_groups_is_not_stored_in_pieces_Async(string pattern, string path, string rule)
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: path, pattern: pattern, filter: o => o.Clear().Include(rule));
+
+            provider.Records().Single().AccessLog.Request!.Data.Should().NotContain("abc").And.NotContain("def");
+        }
+
+        [Fact]
+        public async Task An_action_named_by_the_app_is_kept_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}", appAction: "ResetPassword");
+
+            provider.Records().Single().AccessLog.Action.Should().Be("ResetPassword");
+        }
+
+        [Fact]
+        public async Task An_action_named_by_the_app_with_the_secret_in_it_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}", appAction: "Reset_abc123");
+
+            provider.Records().Single().AccessLog.Action.Should().Be("reset_***");
+        }
+
         [Fact]
         public async Task Path_base_without_literal_segments_does_not_leave_the_secret_Async()
         {
@@ -276,7 +308,8 @@ namespace Juice.Audit.Scopes.Tests
         private static async Task InvokeAsync(ServiceProvider provider, string path = "/login",
             Dictionary<string, StringValues>? form = default, string? query = default,
             string? referer = default, Action<AuditFilterOptions>? filter = default, string? pattern = default,
-            RouteValueDictionary? routeValues = default, bool fail = false)
+            RouteValueDictionary? routeValues = default, bool fail = false,
+            string? appAction = default)
         {
             using var scope = provider.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -312,8 +345,14 @@ namespace Juice.Audit.Scopes.Tests
             }
             var options = new AuditFilterOptions();
             filter?.Invoke(options);
-            await new AuditMiddleware(_ => fail ? throw new InvalidOperationException() : Task.CompletedTask, "orders-api", options)
-                .InvokeAsync(context);
+            await new AuditMiddleware(c =>
+            {
+                if (appAction != null)
+                {
+                    c.RequestServices.GetRequiredService<IAuditContextAccessor>().AuditContext.SetAction(appAction);
+                }
+                return fail ? throw new InvalidOperationException() : Task.CompletedTask;
+            }, "orders-api", options).InvokeAsync(context);
         }
     }
 }
