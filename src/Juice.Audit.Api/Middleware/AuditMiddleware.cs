@@ -113,8 +113,8 @@ namespace Juice.Audit.AspNetCore.Middleware
 
                 if (logger.IsEnabled(LogLevel.Debug))
                 {
-                    logger.LogDebug("Path {0}. Status: {1}; AccessLog requested: {2}; DataAudit requested: {3};  TimeExceeded: {4}; MeasureRequested {5}; FilterMatched {6} {7}",
-                        context.Request.Path, status,
+                    logger.LogDebug("Status: {0}; AccessLog requested: {1}; DataAudit requested: {2};  TimeExceeded: {3}; MeasureRequested {4}; FilterMatched {5} {6}",
+                        status,
                         isRequested, auditContextAccessor.AuditContext.IsRequestedForAuditLog, isTimeExceeded, isMeasureRequested, isFilterMatched, rule
                         );
                 }
@@ -232,30 +232,47 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// The path and the action derived from it are recorded before routing runs, so a secret route value
         /// (<c>/reset/{token}</c>) is masked here, once the endpoint is known.
         /// </summary>
-        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context)
+        private void MaskSensitiveRouteValues(AuditContext auditContext, HttpContext context, List<string> secrets)
         {
-            if (context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern }
-                || !pattern.Parameters.Any(p => _filter.IsSensitiveField(p.Name))
-                || auditContext.AccessRecord.Request is not { } request)
+            if (auditContext.AccessRecord.Request is not { } request
+                || context.GetEndpoint() is not RouteEndpoint { RoutePattern: var pattern }
+                || !pattern.Parameters.Any(p => _filter.IsSensitiveField(p.Name)))
             {
                 return;
             }
-            var path = MaskPath(pattern, context.Request.Path.Value ?? string.Empty, context.Request.RouteValues);
-            if (path == request.Path)
+            var path = MaskPath(pattern, context.Request.Path, secrets);
+            if (path != request.Path)
             {
-                return;
+                request.MaskPath(path);
             }
-            request.MaskPath(path);
-            // The action came from the raw path, unless a filter rule names it (the caller then sets that).
-            auditContext.SetAction(StringUtils.PathToAction(new PathString(path).GetPathComponents().path)!);
+
+            // Also what a filter rule named from the raw path. A catch-all value's slashes are underscores there.
+            var action = secrets.Aggregate(auditContext.AccessRecord.Action,
+                (a, s) => a.Replace(s, AuditFilterOptions.Mask).Replace(s.Replace('/', '_'), AuditFilterOptions.Mask));
+            if (action != auditContext.AccessRecord.Action)
+            {
+                auditContext.SetAction(action);
+            }
         }
 
-        private string MaskPath(RoutePattern pattern, string path, RouteValueDictionary routeValues)
+        /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
+        private List<string> SensitiveRouteValues(HttpContext context)
+            => context.GetEndpoint() is RouteEndpoint { RoutePattern: var pattern }
+                ? pattern.Parameters.Where(p => _filter.IsSensitiveField(p.Name))
+                    .Select(p => context.Request.RouteValues[p.Name]?.ToString())
+                    .OfType<string>().Where(s => s.Length > 0).OrderByDescending(s => s.Length).ToList()
+                : new List<string>();
+
+        /// <returns>The path in the form it is stored in.</returns>
+        private string MaskPath(RoutePattern pattern, PathString path, List<string> secrets)
         {
-            var requestSegments = path.Split('/').Skip(1).ToArray();
+            var requestSegments = (path.Value ?? string.Empty).Split('/').Skip(1).ToArray();
             var segments = pattern.PathSegments;
             var hasCatchAll = segments[^1].Parts.Any(p => p is RoutePatternParameterPart { IsCatchAll: true });
-            if (requestSegments.Length == segments.Count || hasCatchAll && requestSegments.Length >= segments.Count - 1)
+            // An omitted trailing optional parameter leaves fewer segments; a path base or trailing slash leaves
+            // more (a catch-all takes the rest), and then the pattern says nothing about which segment is which.
+            if ((requestSegments.Length <= segments.Count || hasCatchAll)
+                && requestSegments.Select((s, i) => LiteralsMatch(segments[Math.Min(i, segments.Count - 1)], s)).All(m => m))
             {
                 var masked = new List<string>();
                 for (var i = 0; i < requestSegments.Length; i++)
@@ -263,25 +280,23 @@ namespace Juice.Audit.AspNetCore.Middleware
                     // Segments past the pattern's end belong to its catch-all.
                     var sensitive = segments[Math.Min(i, segments.Count - 1)].Parts.OfType<RoutePatternParameterPart>()
                         .Where(p => _filter.IsSensitiveField(p.Name)).ToList();
-                    masked.Add(sensitive.Count > 0 ? AuditFilterOptions.Mask : requestSegments[i]);
+                    masked.Add(sensitive.Count > 0 && requestSegments[i].Length > 0 ? AuditFilterOptions.Mask : requestSegments[i]);
                     if (sensitive.Any(p => p.IsCatchAll))
                     {
                         break;
                     }
                 }
-                return "/" + string.Join('/', masked);
+                return new PathString("/" + string.Join('/', masked)).ToString();
             }
 
-            // Optional or defaulted parameters: the segments don't line up, so mask the values' text.
-            foreach (var parameter in pattern.Parameters.Where(p => _filter.IsSensitiveField(p.Name)))
-            {
-                if (routeValues.TryGetValue(parameter.Name, out var value) && value?.ToString() is { Length: > 0 } text)
-                {
-                    path = path.Replace(text, AuditFilterOptions.Mask);
-                }
-            }
-            return path;
+            return new PathString(secrets.Aggregate(path.Value ?? string.Empty, (p, s) => p.Replace(s, AuditFilterOptions.Mask)))
+                .ToString();
         }
+
+        private static bool LiteralsMatch(RoutePatternPathSegment segment, string requestSegment)
+            => segment.Parts.OfType<RoutePatternLiteralPart>().All(l => segment.IsSimple
+                ? requestSegment.Equals(l.Content, StringComparison.OrdinalIgnoreCase)
+                : requestSegment.Contains(l.Content, StringComparison.OrdinalIgnoreCase));
 
         private void PostRequestColllectInfo(IAuditContextAccessor auditContextAccessor,
             HttpContext context, ITimeTracker tracker, string? action, IDictionary<string, string>? routeValues,
@@ -299,7 +314,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 auditContextAccessor.AuditContext.SetTenant(GetTenantId(context));
                 tracker.Checkpoint("SetTenant");
             }
-            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context);
+            var secrets = SensitiveRouteValues(context);
             var dict = new Dictionary<string, object>();
             try
             {
@@ -314,7 +329,9 @@ namespace Juice.Audit.AspNetCore.Middleware
                     {
                         if (!dict.ContainsKey(kvp.Key))
                         {
-                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) ? AuditFilterOptions.Mask : kvp.Value);
+                            // A filter rule may group the same value under another name than the endpoint's parameter.
+                            dict.Add(kvp.Key, _filter.IsSensitiveField(kvp.Key) || secrets.Contains(kvp.Value)
+                                ? AuditFilterOptions.Mask : kvp.Value);
                         }
                     }
                 }
@@ -330,7 +347,8 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 auditContextAccessor.AuditContext.SetAction(action);
             }
-            
+            MaskSensitiveRouteValues(auditContextAccessor.AuditContext, context, secrets);
+
             auditContextAccessor.AuditContext.UpdateResponseInfo(responseInfo =>
             {
                 if (ex != null)
