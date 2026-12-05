@@ -59,8 +59,9 @@ When the error page pass is the one recorded and the original endpoint is not kn
 and always on net6.0 for status code pages), the path is stored with every segment after the first replaced by `***`.
 
 The stored status of an exception is 500 when `UseAudit()` sits inside `UseExceptionHandler`, even if the handler then
-answers another status. Put `UseAudit()` outside the handler to record the final status (it then has no exception
-message).
+answers another status. Put `UseAudit()` outside the handler to record the final status; it then has no exception
+message, and when the endpoint it sees is not the request's own (the error page's), path masking falls back to
+replacing every segment after the first with `***`.
 
 Prefer `UseStatusCodePagesWithReExecute` to `UseStatusCodePagesWithRedirects`: a redirect makes the browser send a
 second, separate request to the error page, which is recorded as a request of its own. Keep it out of the records with
