@@ -1,3 +1,4 @@
+using static Juice.Audit.Scopes.Tests.ExportTestHelpers;
 using System.Diagnostics;
 using FluentAssertions;
 using Juice.Audit.Commands;
@@ -184,16 +185,6 @@ namespace Juice.Audit.Scopes.Tests
                         : Array.Empty<AuditRecordResult>())
                         .Concat(i.DataAudits.Select(e =>
                             new AuditRecordResult(e.Id, AuditRecordKind.Data, AuditRecordOutcome.Stored)))).ToList()));
-        }
-
-        private static async Task EventuallyAsync(Func<bool> condition)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!condition())
-            {
-                watch.ElapsedMilliseconds.Should().BeLessThan(5000, "the condition should hold by then");
-                await Task.Delay(10);
-            }
         }
 
         [Theory(DisplayName = "A batch size or queue capacity of 0 is refused, not left to spin the worker")]

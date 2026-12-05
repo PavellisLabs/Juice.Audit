@@ -68,7 +68,7 @@ namespace Juice.Audit.Api.Scopes
             // The scope's tracker is shared with the mediator: dispose only one made here.
             var tracker = _services.GetService<ITimeTracker>();
             var ownedTracker = tracker == null;
-            tracker ??= new TimeTracker(rootSpans: false);
+            tracker ??= new TimeTracker();
             var ended = new AuditScopeOutcome(500);
             try
             {
