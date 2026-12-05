@@ -174,6 +174,7 @@ namespace Juice.Audit.Scopes.Tests
     /// </summary>
     internal sealed class SpanRecorder : IDisposable
     {
+        private const string Key = "idle-trace-owner";
         private static readonly AsyncLocal<bool> Mine = new();
         private readonly ActivityListener _listener;
         private readonly List<Activity> _stopped = new();
@@ -189,11 +190,22 @@ namespace Juice.Audit.Scopes.Tests
                     : options.Parent.TraceId == default || options.Parent.TraceFlags.HasFlag(ActivityTraceFlags.Recorded)
                         ? ActivitySamplingResult.AllDataAndRecorded
                         : ActivitySamplingResult.None,
+                // Every listener is told of every activity created, whoever sampled it: keep this flow's only.
+                ActivityStarted = activity =>
+                {
+                    if (Mine.Value)
+                    {
+                        activity.SetCustomProperty(Key, this);
+                    }
+                },
                 ActivityStopped = activity =>
                 {
-                    lock (_stopped)
+                    if (activity.GetCustomProperty(Key) == this)
                     {
-                        _stopped.Add(activity);
+                        lock (_stopped)
+                        {
+                            _stopped.Add(activity);
+                        }
                     }
                 },
             };
