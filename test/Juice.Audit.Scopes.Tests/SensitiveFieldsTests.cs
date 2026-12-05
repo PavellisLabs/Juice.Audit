@@ -3,6 +3,7 @@ using Juice.Audit.AspNetCore.Middleware;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.Routing.Template;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Newtonsoft.Json;
@@ -55,20 +56,95 @@ namespace Juice.Audit.Scopes.Tests
         }
 
         [Theory]
-        [InlineData("/reset/{token}", "/reset/abc123", "/reset/***")]
-        [InlineData("/users/{id}/codes/{code}", "/users/42/codes/777", "/users/42/codes/***")]
-        [InlineData("/files/{*secret}", "/files/a/b/c", "/files/***")]
-        [InlineData("/k/{a}-{token}/x", "/k/1-abc/x", "/k/***/x")]
-        [InlineData("/orders/{id}", "/orders/42", "/orders/42")]
-        public async Task Sensitive_route_values_are_masked_in_the_path_Async(string pattern, string path, string expected)
+        [InlineData("/reset/{token}", "/reset/abc123", "/reset/***", "abc123")]
+        [InlineData("/users/{id}/codes/{code}", "/users/42/codes/777", "/users/42/codes/***", "777")]
+        [InlineData("/files/{*secret}", "/files/a/b/c", "/files/***", "a_b_c")]
+        [InlineData("/k/{a}-{token}/x", "/k/1-abc/x", "/k/***/x", "abc")]
+        [InlineData("/orders/{id}", "/orders/42", "/orders/42", "none")]
+        [InlineData("/my docs/{token}", "/my docs/abc", "/my%20docs/***", "abc")]
+        [InlineData("/reset/{token}/{page?}", "/reset/abc123", "/reset/***", "abc123")]
+        [InlineData("/reset/{token?}", "/reset", "/reset", "none")]
+        [InlineData("/reset/{token?}", "/reset/", "/reset/", "none")]
+        public async Task Sensitive_route_values_are_masked_in_the_path_Async(string pattern, string path, string expected, string secret)
         {
             using var provider = Build();
 
             await InvokeAsync(provider, path: path, pattern: pattern);
 
-            var request = provider.Records().Single().AccessLog.Request!;
-            request.Path.Should().Be(expected);
-            provider.Records().Single().AccessLog.Action.Should().NotContain("abc123").And.NotContain("777");
+            var log = provider.Records().Single().AccessLog;
+            log.Request!.Path.Should().Be(expected);
+            log.Action.Should().NotContain(secret);
+        }
+
+        [Theory]
+        [InlineData("/reset/*", "/reset/abc123")]
+        [InlineData("/api/#", "/api/reset/abc123")]
+        public async Task A_filter_rules_action_is_masked_too_Async(string rule, string path)
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: path, pattern: path.Replace("abc123", "{token}"),
+                filter: o => o.Clear().Include(rule));
+
+            provider.Records().Single().AccessLog.Action.Should().NotContain("abc123").And.Contain("***");
+        }
+
+        [Fact]
+        public async Task Route_value_under_a_filter_groups_name_is_masked_in_the_data_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}",
+                filter: o => o.Clear().Include("/reset/{id}"));
+
+            provider.Records().Single().AccessLog.Request!.Data.Should().Be("{\"id\":\"***\"}");
+        }
+
+        [Fact]
+        public async Task Path_base_in_front_of_the_pattern_does_not_shift_the_masking_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/app/reset/abc123", pattern: "/reset/{token}/{page?}",
+                routeValues: new() { ["token"] = "abc123" });
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/app/reset/***");
+        }
+
+        [Fact]
+        public async Task Overlapping_values_are_masked_whole_in_the_fallback_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/x/abc/abcdef/", pattern: "/x/{token}/{secret}",
+                routeValues: new() { ["token"] = "abc", ["secret"] = "abcdef" });
+
+            provider.Records().Single().AccessLog.Request!.Path.Should().Be("/x/***/***/");
+        }
+
+        [Fact]
+        public async Task Percent_encoded_value_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, path: "/reset/a%2Fb", pattern: "/reset/{token}");
+
+            var log = provider.Records().Single().AccessLog;
+            log.Request!.Path.Should().Be("/reset/***");
+            log.Action.Should().NotContain("a%2Fb");
+        }
+
+        [Fact]
+        public async Task A_failing_request_is_recorded_masked_Async()
+        {
+            using var provider = Build();
+
+            var act = () => InvokeAsync(provider, path: "/reset/abc123", pattern: "/reset/{token}", fail: true);
+
+            await act.Should().ThrowAsync<InvalidOperationException>();
+            var log = provider.Records().Single().AccessLog;
+            log.Request!.Path.Should().Be("/reset/***");
+            log.Action.Should().NotContain("abc123");
         }
 
         [Fact]
@@ -166,7 +242,7 @@ namespace Juice.Audit.Scopes.Tests
         private static async Task InvokeAsync(ServiceProvider provider, string path = "/login",
             Dictionary<string, StringValues>? form = default, string? query = default,
             string? referer = default, Action<AuditFilterOptions>? filter = default, string? pattern = default,
-            RouteValueDictionary? routeValues = default)
+            RouteValueDictionary? routeValues = default, bool fail = false)
         {
             using var scope = provider.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -184,12 +260,16 @@ namespace Juice.Audit.Scopes.Tests
             {
                 context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(pattern), 0, null, null));
             }
-            if (routeValues != null)
+            // What routing would have matched, unless the test says otherwise (a path base, for one).
+            if (routeValues == null && pattern != null)
             {
-                foreach (var (key, value) in routeValues)
-                {
-                    context.Request.RouteValues[key] = value;
-                }
+                routeValues = new RouteValueDictionary();
+                new TemplateMatcher(TemplateParser.Parse(pattern), new RouteValueDictionary())
+                    .TryMatch(context.Request.Path, routeValues);
+            }
+            foreach (var (key, value) in routeValues ?? [])
+            {
+                context.Request.RouteValues[key] = value;
             }
             if (form != null)
             {
@@ -198,7 +278,8 @@ namespace Juice.Audit.Scopes.Tests
             }
             var options = new AuditFilterOptions();
             filter?.Invoke(options);
-            await new AuditMiddleware(_ => Task.CompletedTask, "orders-api", options).InvokeAsync(context);
+            await new AuditMiddleware(_ => fail ? throw new InvalidOperationException() : Task.CompletedTask, "orders-api", options)
+                .InvokeAsync(context);
         }
     }
 }
