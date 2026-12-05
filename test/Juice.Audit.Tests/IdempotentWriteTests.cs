@@ -20,6 +20,7 @@ namespace Juice.Audit.Tests
     /// one copy and no error, and a batch goes in a handful of commands, not one per record (SC-003).
     /// Requires <c>ConnectionStrings__SqlServerConnection</c> / <c>ConnectionStrings__PostgreConnection</c>.
     /// </summary>
+    [Collection(DatabaseCollection.Name)]
     public sealed class IdempotentWriteTests
     {
         private static ServiceProvider Build(string provider)

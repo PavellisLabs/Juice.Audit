@@ -20,6 +20,7 @@ namespace Juice.Audit.Tests
     /// broker and no separate service, gives the guarantees of US1 and US2. Through <c>Juice.Audit.Tests.Host</c> on a
     /// real audit database: <c>ConnectionStrings__SqlServerConnection</c>.
     /// </summary>
+    [Collection(DatabaseCollection.Name)]
     public sealed class InProcessModeTests : IClassFixture<WebApplicationFactory<Program>>
     {
         private readonly WebApplicationFactory<Program> _factory;
