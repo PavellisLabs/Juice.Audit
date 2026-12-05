@@ -1,3 +1,4 @@
+using static Juice.Audit.Scopes.Tests.ExportTestHelpers;
 using System.Diagnostics;
 using FluentAssertions;
 using Juice.Audit.Api.Scopes;
@@ -13,13 +14,14 @@ using Microsoft.Extensions.Logging;
 namespace Juice.Audit.Scopes.Tests
 {
     /// <summary>
-    /// Background work with nothing to do, or outside a request, leaves no trace: no span per idle cycle and no root
-    /// trace per audit scope. Spans are sampled as the OpenTelemetry SDK's default does: a root is recorded, a child
-    /// follows its parent.
+    /// An idle export worker leaves no trace, and the export and scope spans are kept. Spans are sampled as the
+    /// OpenTelemetry SDK's default does: a root is recorded, a child follows its parent.
     /// </summary>
     public sealed class IdleTraceTests
     {
         private static readonly ActivitySource Test = new("Juice.Audit.Tests.Idle");
+
+        private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
         private static ServiceProvider Build(IAuditExporter exporter)
         {
@@ -43,21 +45,8 @@ namespace Juice.Audit.Scopes.Tests
         {
             using var scope = provider.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IAuditService>()
-                .PersistAuditInformationAsync(new AccessLog("action", "user"), Array.Empty<Domain.DataAuditAggregate.DataAudit>(), default);
+                .PersistAuditInformationAsync(new AccessLog("action", "user"), Array.Empty<Domain.DataAuditAggregate.DataAudit>(), Cancel);
         }
-
-        private static async Task EventuallyAsync(Func<bool> condition)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!condition())
-            {
-                watch.ElapsedMilliseconds.Should().BeLessThan(5000, "the condition should hold by then");
-                await Task.Delay(10);
-            }
-        }
-
-        private static IHostedService Worker(IServiceProvider provider)
-            => provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
 
         [Fact(DisplayName = "An idle export worker records no span")]
         public async Task Idle_export_worker_records_no_span_Async()
@@ -66,9 +55,9 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(new ScriptedExporter());
             var worker = Worker(provider);
 
-            await worker.StartAsync(default);
-            await Task.Delay(300); // many batch ages: a poll every 20 ms would show
-            await worker.StopAsync(default);
+            await worker.StartAsync(Cancel);
+            await Task.Delay(300, Cancel); // many batch ages: a poll every 20 ms would show
+            await worker.StopAsync(Cancel);
 
             spans.Stopped.Should().BeEmpty();
         }
@@ -82,41 +71,53 @@ namespace Juice.Audit.Scopes.Tests
             var worker = Worker(provider);
             await EnqueueAsync(provider);
 
-            await worker.StartAsync(default);
+            await worker.StartAsync(Cancel);
             await EventuallyAsync(() => exporter.Calls == 1);
-            await worker.StopAsync(default);
+            await worker.StopAsync(Cancel);
 
             spans.Stopped.Select(s => s.OperationName).Should().Equal("export");
         }
 
-        [Fact(DisplayName = "A failed export is counted and logged as before, and leaves no span of its own")]
-        public async Task Failed_export_leaves_no_span_Async()
+        [Fact(DisplayName = "A failed export is counted and retried as before")]
+        public async Task Failed_export_is_counted_and_retried_Async()
         {
-            using var spans = new SpanRecorder();
             var exporter = new ScriptedExporter { FailFirst = 1 };
             using var provider = Build(exporter);
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = Worker(provider);
             await EnqueueAsync(provider);
 
-            await worker.StartAsync(default);
+            await worker.StartAsync(Cancel);
             await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("outcome", "exported")) == 1);
-            await worker.StopAsync(default);
+            await worker.StopAsync(Cancel);
 
             meter.Sum("juice.audit.export.batches.failed", ("error", nameof(TimeoutException))).Should().Be(1);
-            spans.Stopped.Should().BeEmpty();
+            meter.Sum("juice.audit.export.retries").Should().Be(1);
         }
 
-        [Fact(DisplayName = "An audit scope outside any activity does not start a root span per scope")]
-        public async Task Scope_outside_an_activity_records_no_root_span_Async()
+        [Fact(DisplayName = "A background scope outside any activity keeps the spans of its work in one trace under its root")]
+        public async Task Background_scope_keeps_its_work_in_one_trace_Async()
         {
             using var spans = new SpanRecorder();
             using var provider = Build(new ScriptedExporter());
             Activity.Current.Should().BeNull();
 
-            await RunScopeAsync(provider);
+            await RunScopeAsync(provider, () =>
+            {
+                using (Test.StartActivity("select"))
+                {
+                }
+                using (Test.StartActivity("update"))
+                {
+                }
+                return ValueTask.FromResult(true);
+            });
 
-            spans.Stopped.Should().BeEmpty();
+            var invoke = spans.Stopped.Single(s => s.Source.Name == TimeTrackerActivitySource.Name && s.OperationName == "Invoke");
+            invoke.ParentId.Should().BeNull("outside an activity the scope is the root");
+            var calls = spans.Stopped.Where(s => s.Source == Test).ToList();
+            calls.Select(s => s.OperationName).Should().BeEquivalentTo("select", "update");
+            calls.Should().OnlyContain(s => s.TraceId == invoke.TraceId && s.ParentSpanId == invoke.SpanId);
         }
 
         [Fact(DisplayName = "An audit scope inside an activity keeps its scope spans")]
@@ -136,12 +137,12 @@ namespace Juice.Audit.Scopes.Tests
             scopes.Should().OnlyContain(s => s.ParentId != null, "each scope span is a child, none a root");
         }
 
-        private static async Task RunScopeAsync(IServiceProvider provider)
+        private static async Task RunScopeAsync(IServiceProvider provider, Func<ValueTask<bool>>? work = null)
         {
             using var scope = provider.CreateScope();
             await scope.ServiceProvider.GetRequiredService<AuditScopeRunner>().RunAsync(
                 new AuditScopeRequest("work", AuditScopeMethods.Request, "work", null),
-                () => ValueTask.FromResult(true), _ => AuditScopeOutcome.Ok,
+                work ?? (() => ValueTask.FromResult(true)), _ => AuditScopeOutcome.Ok,
                 auditContext => auditContext.RequestAccessLog());
         }
 

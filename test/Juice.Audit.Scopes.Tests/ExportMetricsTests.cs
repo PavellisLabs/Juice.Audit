@@ -1,3 +1,4 @@
+using static Juice.Audit.Scopes.Tests.ExportTestHelpers;
 using System.Diagnostics;
 using FluentAssertions;
 using Juice.Audit.Collector;
@@ -55,9 +56,6 @@ namespace Juice.Audit.Scopes.Tests
             return services.BuildServiceProvider();
         }
 
-        private static IHostedService Worker(IServiceProvider provider)
-            => provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-
         private static async Task PersistAsync(IServiceProvider provider, AccessLog record)
         {
             using var scope = provider.CreateScope();
@@ -73,16 +71,6 @@ namespace Juice.Audit.Scopes.Tests
                 new AuditScopeRequest("work", AuditScopeMethods.Request, "work", null),
                 () => ValueTask.FromResult(true), _ => AuditScopeOutcome.Ok,
                 auditContext => auditContext.RequestAccessLog());
-        }
-
-        private static async Task EventuallyAsync(Func<bool> condition, int timeoutMs = 5000)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!condition())
-            {
-                watch.ElapsedMilliseconds.Should().BeLessThan(timeoutMs, "the condition should hold by then");
-                await Task.Delay(10);
-            }
         }
 
         [Fact(DisplayName = "T-EXPORT-2: drops, exports, retries and failed batches are counted, and the queue size gauge follows the queue")]

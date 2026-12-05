@@ -1,3 +1,4 @@
+using static Juice.Audit.Scopes.Tests.ExportTestHelpers;
 using System.Diagnostics;
 using FluentAssertions;
 using Juice.Audit.Api.Scopes;
@@ -41,24 +42,11 @@ namespace Juice.Audit.Scopes.Tests
             return services.BuildServiceProvider();
         }
 
-        private static IHostedService Worker(IServiceProvider provider)
-            => provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-
         private static async Task<IOperationResult> PersistAsync(IServiceProvider provider, AccessLog record)
         {
             using var scope = provider.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<IAuditService>()
                 .PersistAuditInformationAsync(record, Array.Empty<DataAudit>(), default);
-        }
-
-        private static async Task EventuallyAsync(Func<bool> condition, int timeoutMs = 5000)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!condition())
-            {
-                watch.ElapsedMilliseconds.Should().BeLessThan(timeoutMs, "the condition should hold by then");
-                await Task.Delay(10);
-            }
         }
 
         [Fact(DisplayName = "T-EXPORT-1: with an exporter that never answers, handing off a record doesn't wait, and the scope completes")]
