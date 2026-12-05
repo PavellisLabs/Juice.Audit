@@ -249,6 +249,11 @@ A change made with no audit scope open (a background job without `AddMediatorAud
 when its transaction has one, with the trace id of `Activity.Current`. Before 10.7 it was skipped. Set
 `Audit:Outbox:RequireScope` to `true` to keep skipping it.
 
+An app with its own polling loop (a queue table, a mediator-based job) should wrap the fetch in
+`Juice.Messaging.Diagnostics.Polling.PollAsync`. Under the SDK's parent-based sampler it drops the spans of idle
+cycles, and it records `juice.messaging.poll.cycles` and `juice.messaging.poll.duration`. The audit outbox delivery
+already does this from Juice 10.17.
+
 ### Metrics
 
 Meter `Juice.Audit`: collect it with `.WithMetrics(m => m.AddMeter("Juice.Audit"))`.
