@@ -175,6 +175,7 @@ namespace Juice.Audit.Scopes.Tests
         [InlineData("{\"a\":{\"codes\":[1,2]}}", "{\"a\":{\"codes\":[\"***\"]}}")]
         [InlineData("{\"ReturnUrl\":[\"/cb?code=abc\"],\"n\":\"a?b=1\"}", "{\"ReturnUrl\":[\"/cb?code=***\"],\"n\":\"a?b=1\"}")]
         [InlineData("{\"next\":\"/cb?code=abc\"}", "{\"next\":\"/cb?code=***\"}")]
+        [InlineData("{\"ReturnUrl\":[\"/cb#access_token=abc&state=x\"]}", "{\"ReturnUrl\":[\"/cb#access_token=***&state=x\"]}")]
         public async Task Nested_keys_and_url_values_are_masked_Async(string body, string expected)
         {
             var stored = await StoreAsync(Access(body: body));

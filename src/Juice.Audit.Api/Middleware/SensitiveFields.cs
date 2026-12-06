@@ -56,25 +56,25 @@ namespace Juice.Audit.AspNetCore.Middleware
         }
 
         /// <summary>
-        /// A value holding a <c>?</c> is taken for a URL, and its query masked by name (not looked into again); any other
-        /// value is returned as it is. A value that is no URL may be over-masked.
+        /// A value holding a <c>?</c> or <c>#</c> is taken for a URL, and its query and fragment masked by name (not looked
+        /// into again); any other value is returned as it is. A value that is no URL may be over-masked.
         /// </summary>
-        internal string MaskNested(string value) => value.Contains('?') ? MaskUrl(value, false) : value;
+        internal string MaskNested(string value) => value.IndexOfAny(UrlMarks) >= 0 ? MaskUrl(value, false) : value;
 
-        /// <summary>The URL with the query's sensitive values masked; scheme, host, path and fragment are kept.</summary>
+        private static readonly char[] UrlMarks = { '?', '#' };
+
+        /// <summary>
+        /// The URL with the sensitive values of its query, and of a fragment of <c>name=value</c> pairs (an OAuth implicit-flow
+        /// callback), masked; scheme, host and path are kept.
+        /// </summary>
         internal string MaskUrl(string url, bool nested = true)
         {
-            var queryStart = url.IndexOf('?');
-            if (queryStart < 0)
-            {
-                return url;
-            }
-            var queryEnd = url.IndexOf('#', queryStart);
-            if (queryEnd < 0)
-            {
-                queryEnd = url.Length;
-            }
-            return url.Substring(0, queryStart) + MaskQuery(url.Substring(queryStart, queryEnd - queryStart), nested) + url.Substring(queryEnd);
+            var hash = url.IndexOf('#');
+            var end = hash < 0 ? url.Length : hash;
+            var queryStart = url.IndexOf('?', 0, end);
+            var head = queryStart < 0 ? url.Substring(0, end)
+                : url.Substring(0, queryStart) + MaskQuery(url.Substring(queryStart, end - queryStart), nested);
+            return hash < 0 ? head : head + "#" + MaskQuery("?" + url.Substring(hash + 1), false).Substring(1);
         }
 
         private static string Normalize(string name)
