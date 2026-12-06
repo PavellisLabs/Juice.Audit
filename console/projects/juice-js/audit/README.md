@@ -21,7 +21,7 @@ app.MapJuiceAudit("/api/audit");                 // any authenticated user (the 
 app.MapJuiceAudit("/api/audit", "AuditReaders"); // or a policy of yours
 ```
 
-The records are read through `AuditDbContext`. A tenant sees only its own records, and the root tenant sees all of them. Map the API where the audit database is: in the app itself with `ConfigureAuditDefault()`, or on the gRPC audit server that its apps send to.
+The records are read through `AuditDbContext`. A single-tenant deployment shows no tenant; in a multi-tenant host a tenant sees its own records and the root (no tenant) sees all. Map the API where the audit database is: in the app itself with `ConfigureAuditDefault()`, or on the gRPC audit server that its apps send to.
 
 ## App
 

@@ -4,7 +4,8 @@
   "scripts": {
     "ng": "ng",
     "build:lib": "ng build @juice-js/audit",
-    "watch:lib": "ng build @juice-js/audit --watch --configuration development"
+    "watch:lib": "ng build @juice-js/audit --watch --configuration development",
+    "test": "ng test @juice-js/audit --watch=false"
   },
   "private": true,
   "packageManager": "npm@11.19.1",
@@ -25,8 +26,10 @@
     "@angular/build": "^22.0.6",
     "@angular/cli": "^22.0.6",
     "@angular/compiler-cli": "^22.0.0",
+    "jsdom": "^28.0.0",
     "ng-packagr": "22.2.5",
     "sass": "^1.93.0",
-    "typescript": "~6.0.2"
+    "typescript": "~6.0.2",
+    "vitest": "^4.0.8"
   }
 }
