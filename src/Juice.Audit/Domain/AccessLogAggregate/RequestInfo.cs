@@ -8,26 +8,17 @@ namespace Juice.Audit.Domain.AccessLogAggregate
         public RequestInfo() { }
         public RequestInfo(string method, string path, string? data, string? queryString, string? headers, string? scheme, string? remoteIpAddress, string requestId, string? host)
         {
-            // What a client sends (method, path, host, scheme) is cut to its column, not refused: a refused RequestInfo
-            // would lose the whole request part of the record.
+            // Every value comes from a client or another producer: each is cut to its column, not refused, since a
+            // refused RequestInfo would lose the whole request part of the record.
             Method = Validatable.TrimExceededLength(method, LengthConstants.IdentityLength) ?? "";
             Path = Validatable.TrimExceededLength(path, LengthConstants.NameLength) ?? "";
             Data = data;
             Query = Validatable.TrimExceededLength(queryString, LengthConstants.ShortDescriptionLength);
             Headers = Validatable.TrimExceededLength(headers, LengthConstants.ShortDescriptionLength);
             Scheme = Validatable.TrimExceededLength(scheme, LengthConstants.IdentityLength);
-            RIPA = remoteIpAddress;
-            TraceId = requestId;
+            RIPA = Validatable.TrimExceededLength(remoteIpAddress, LengthConstants.IdentityLength);
+            TraceId = Validatable.TrimExceededLength(requestId, LengthConstants.IdentityLength) ?? "";
             Host = Validatable.TrimExceededLength(host, LengthConstants.NameLength);
-
-            this.NotExceededLength(Method, LengthConstants.IdentityLength);
-            this.NotExceededLength(TraceId, LengthConstants.IdentityLength);
-            this.NotExceededLength(Host, LengthConstants.NameLength);
-            this.NotExceededLength(Path, LengthConstants.NameLength);
-            this.NotExceededLength(Scheme, LengthConstants.IdentityLength);
-            this.NotExceededLength(RIPA, LengthConstants.IdentityLength);
-
-            this.ThrowIfHasErrors();
         }
         public string Method { get; private set; }
         public string TraceId { get; private set; }
@@ -40,12 +31,7 @@ namespace Juice.Audit.Domain.AccessLogAggregate
         public string? RIPA { get; private set; }
         public string? Zone { get; private set; }
 
-        public void SetAccessZone(string accessZone)
-        {
-            Zone = accessZone;
-            this.NotExceededLength(Zone, LengthConstants.NameLength);
-            this.ThrowIfHasErrors();
-        }
+        public void SetAccessZone(string accessZone) => Zone = Validatable.TrimExceededLength(accessZone, LengthConstants.NameLength);
 
         public void SetData(Dictionary<string, object>? data) => Data = data == null ? null : JsonConvert.SerializeObject(data);
 
