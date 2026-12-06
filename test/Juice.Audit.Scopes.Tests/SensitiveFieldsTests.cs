@@ -302,6 +302,50 @@ namespace Juice.Audit.Scopes.Tests
             request.Headers.Should().NotContain("XYZSECRET").And.Contain("https://id.example/reset?code=***#top");
         }
 
+        [Fact]
+        public async Task A_secret_inside_a_url_valued_query_parameter_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, query: "?returnUrl=%2Fcb%3Fcode%3Dabc%26state%3Dx&lang=en");
+
+            var query = provider.Records().Single().AccessLog.Request!.Query!;
+            query.Should().EndWith("&lang=en").And.NotContain("abc");
+            Uri.UnescapeDataString(query.Split('&')[0]).Should().Be("?returnUrl=/cb?code=***&state=x");
+        }
+
+        [Theory]
+        [InlineData("?r=%2Fa%3Fnext%3D%252Fb%253Fcode%253Dabc")]
+        [InlineData("?q=a%20b+c&returnUrl=%2Fhome")]
+        public async Task Only_one_level_is_looked_into_and_unchanged_values_keep_their_encoding_Async(string query)
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, query: query);
+
+            provider.Records().Single().AccessLog.Request!.Query.Should().Be(query);
+        }
+
+        [Fact]
+        public async Task A_secret_inside_the_referers_url_valued_parameter_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, referer: "https://app/login?ReturnUrl=%2Fconnect%2Fauthorize%3Fcode%3Dabc");
+
+            provider.Records().Single().AccessLog.Request!.Headers.Should().NotContain("abc").And.Contain("https://app/login?ReturnUrl=");
+        }
+
+        [Fact]
+        public async Task A_secret_inside_a_url_valued_form_field_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, form: new() { ["ReturnUrl"] = "/cb?code=abc", ["Password"] = "p" });
+
+            provider.Records().Single().AccessLog.Request!.Data.Should().Be("{\"ReturnUrl\":[\"/cb?code=***\"],\"Password\":[\"***\"]}");
+        }
+
         [Theory]
         [InlineData("Password", true)]
         [InlineData("CLIENT-SECRET", true)]

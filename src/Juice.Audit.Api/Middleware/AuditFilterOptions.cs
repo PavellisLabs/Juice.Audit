@@ -232,6 +232,8 @@ namespace Juice.Audit.AspNetCore.Middleware
 
         internal string MaskUrl(string url) => _fields.MaskUrl(url);
 
+        internal string MaskNested(string value) => _fields.MaskNested(value);
+
         public bool IsReqHeaderMatch(string header)
         {
             return ReqHeaders.Any(h =>

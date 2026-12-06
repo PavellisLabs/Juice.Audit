@@ -27,21 +27,42 @@ namespace Juice.Audit.AspNetCore.Middleware
             return !_unmasked.Contains(normalized) && _masked.Any(normalized.Contains);
         }
 
-        /// <summary>The query string with the value of every sensitive parameter replaced by the mask.</summary>
-        internal string MaskQuery(string query)
+        /// <summary>
+        /// The query string with the value of every sensitive parameter replaced by the mask. With <paramref name="nested"/>,
+        /// a value holding a URL (<see cref="MaskNested"/>) is masked inside too, one level only.
+        /// </summary>
+        internal string MaskQuery(string query, bool nested = true)
         {
             var parameters = query.Substring(1).Split('&').Select(p =>
             {
                 var separator = p.IndexOf('=');
-                return separator < 0 || !IsSensitive(Uri.UnescapeDataString(p.Substring(0, separator).Replace('+', ' ')))
-                    ? p
-                    : p.Substring(0, separator + 1) + Mask;
+                if (separator < 0)
+                {
+                    return p;
+                }
+                if (IsSensitive(Uri.UnescapeDataString(p.Substring(0, separator).Replace('+', ' '))))
+                {
+                    return p.Substring(0, separator + 1) + Mask;
+                }
+                if (!nested)
+                {
+                    return p;
+                }
+                var value = Uri.UnescapeDataString(p.Substring(separator + 1).Replace('+', ' '));
+                var masked = MaskNested(value);
+                return masked == value ? p : p.Substring(0, separator + 1) + Uri.EscapeDataString(masked);
             });
             return "?" + string.Join("&", parameters);
         }
 
+        /// <summary>
+        /// A value holding a <c>?</c> is taken for a URL, and its query masked by name (not looked into again); any other
+        /// value is returned as it is. A value that is no URL may be over-masked.
+        /// </summary>
+        internal string MaskNested(string value) => value.Contains('?') ? MaskUrl(value, false) : value;
+
         /// <summary>The URL with the query's sensitive values masked; scheme, host, path and fragment are kept.</summary>
-        internal string MaskUrl(string url)
+        internal string MaskUrl(string url, bool nested = true)
         {
             var queryStart = url.IndexOf('?');
             if (queryStart < 0)
@@ -53,7 +74,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 queryEnd = url.Length;
             }
-            return url.Substring(0, queryStart) + MaskQuery(url.Substring(queryStart, queryEnd - queryStart)) + url.Substring(queryEnd);
+            return url.Substring(0, queryStart) + MaskQuery(url.Substring(queryStart, queryEnd - queryStart), nested) + url.Substring(queryEnd);
         }
 
         private static string Normalize(string name)
