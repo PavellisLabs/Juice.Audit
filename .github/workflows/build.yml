@@ -1,6 +1,7 @@
 name: Build
 
-# Build and test on every working branch. On a release/* branch, once build and test pass, publish test packages of
+# Build and test on every working branch and on pull requests to main and release/**. On a release/* branch push, once
+# build and test pass, publish test packages of
 # each side the push changed:
 #   Juice.Audit.*      → <VersionPrefix>-alpha.<run> on GitHub Packages (nuget.pkg.github.com/PavellisLabs)
 #                        (VersionPrefix in Directory.Build.props)
@@ -11,6 +12,10 @@ name: Build
 on:
   push:
     branches: [ "main", "release/**", "dev/**" ]
+    paths-ignore:
+      - '**.md'
+  pull_request:
+    branches: [ "main", "release/**" ]
     paths-ignore:
       - '**.md'
   workflow_dispatch:
@@ -81,7 +86,7 @@ jobs:
 
   alpha-nuget:
     needs: [ changes, dotnet, console ]
-    if: startsWith(github.ref, 'refs/heads/release/') && needs.changes.outputs.nuget == 'true'
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/release/') && needs.changes.outputs.nuget == 'true'
     uses: PavellisLabs/shared-workflows/.github/workflows/shared-pack.yml@net8
     with:
        Stage: alpha
@@ -93,7 +98,7 @@ jobs:
 
   alpha-npm:
     needs: [ changes, dotnet, console ]
-    if: startsWith(github.ref, 'refs/heads/release/') && needs.changes.outputs.npm == 'true'
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/release/') && needs.changes.outputs.npm == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
