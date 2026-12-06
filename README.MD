@@ -398,8 +398,8 @@ app.MapJuiceAudit("/api/audit", "AuditReaders"); // or a policy of yours
 Lists and the overview take `from` and `to` (ISO 8601; the last 24 hours by default, at most 93 days). Lists also take
 `limit` (1–200, default 50) and `cursor`, the `nextCursor` of the previous page. The records are read through
 `AuditDbContext`. A single-tenant deployment shows no tenant; in a multi-tenant host a tenant sees its own records and
-the root (no tenant) sees all. Map the API where that context is
-registered: in the app with `ConfigureAuditDefault()`, or on the gRPC audit server (`ConfigureAuditGrpcHost()`).
+the root (no tenant) sees all. Map the API where that context is registered: in the app with `ConfigureAuditDefault()`,
+or on the gRPC audit server (`ConfigureAuditGrpcHost()`).
 
 ## Building and releasing
 
