@@ -17,8 +17,11 @@ namespace Juice.Audit.Messaging
         /// <summary>The business transaction.</summary>
         public Guid TransactionId { get; set; }
 
-        /// <summary>The scope's tenant; also the outbox's <c>x-tenant-id</c>.</summary>
-        public string? TenantId { get; set; }
+        /// <summary>
+        /// The scope's tenant; also the outbox's <c>x-tenant-id</c>. Hides <see cref="MessageBase.TenantId"/>, whose setter
+        /// is protected: the handler reads this one.
+        /// </summary>
+        public new string? TenantId { get; set; }
 
         /// <summary>1 for the first part of a transaction's changes, then 2, 3…</summary>
         public int Part { get; set; } = 1;

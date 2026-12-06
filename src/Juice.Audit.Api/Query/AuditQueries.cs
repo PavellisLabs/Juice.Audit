@@ -262,9 +262,12 @@ namespace Juice.Audit.Api.Query
             static string Quote(string name) => $"\"{name.Replace("\"", "\"\"")}\"";
             var from = schema == null ? Quote(table) : $"{Quote(schema)}.{Quote(table)}";
             var pattern = "%" + key.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            // Only the model's own table, schema and column names (quoted) are interpolated; the caller's key is a parameter.
+#pragma warning disable EF1002
             return db.AuditEntries
                 .FromSqlRaw($"SELECT * FROM {from} WHERE {Quote(column!)}::text LIKE {{0}}", pattern)
                 .AsNoTracking();
+#pragma warning restore EF1002
         }
 
         private static IQueryable<DataAudit> WhereTrace(IQueryable<DataAudit> query, string traceId)
