@@ -4,7 +4,8 @@ namespace Juice.Audit.Domain.DataAuditAggregate
 {
     public class DataAudit : AggregateRoot<INotification>
     {
-        public DataAudit() { }
+        // EF Core's: it sets every column.
+        private DataAudit() { Action = Tbl = Kvps = Changes = ""; }
         public DataAudit(string? user, DateTimeOffset dateTime, string action, string? database, string? schema, string table, string keyValues, string dataChanges, string? traceId, string? tenantId = default)
         {
             // Given here, not by the database: a change sent twice is stored once (see AuditId).
