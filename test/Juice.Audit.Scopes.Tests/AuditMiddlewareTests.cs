@@ -3,6 +3,8 @@ using FluentAssertions;
 using Juice.Audit.AspNetCore.Middleware;
 using Juice.MediatR;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using static Juice.Audit.Scopes.Tests.AuditScopeFixture;
 
@@ -165,6 +167,27 @@ namespace Juice.Audit.Scopes.Tests
             provider.Records().Should().ContainSingle();
         }
 
+        [Fact(DisplayName = "An over-long method, path and host are cut to their columns, and a route secret in a long path is still masked")]
+        public async Task Long_request_values_are_cut_to_their_columns_Async()
+        {
+            using var provider = Build();
+            var token = new string('s', 300);
+
+            await InvokeAsync(provider, new string('P', 100), "/reset/" + token, _ => Task.CompletedTask, arrange: c =>
+            {
+                c.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/reset/{token}"), 0, null, null));
+                c.Request.RouteValues["token"] = token;
+                c.Request.Host = new HostString(new string('h', 300));
+            });
+
+            var saved = provider.Records().Should().ContainSingle().Subject.AccessLog;
+            saved.Request!.Method.Should().HaveLength(64);
+            saved.Request.Host.Should().HaveLength(256);
+            saved.Request.Path.Should().Be("/reset/***");
+            saved.Action.Should().NotContain(token);
+            saved.Response!.Status.Should().Be(200);
+        }
+
         [Fact(DisplayName = "The collector's own gRPC calls aren't recorded, even slow ones, while the default rule is kept")]
         public async Task Collector_calls_are_not_audited_Async()
         {
@@ -183,12 +206,14 @@ namespace Juice.Audit.Scopes.Tests
         }
 
         private static async Task<HttpContext> InvokeAsync(ServiceProvider provider, string method, string path,
-            RequestDelegate next, Action<AuditFilterOptions>? configure = default, bool defaults = false)
+            RequestDelegate next, Action<AuditFilterOptions>? configure = default, bool defaults = false,
+            Action<HttpContext>? arrange = default)
         {
             using var scope = provider.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
             context.Request.Method = method;
             context.Request.Path = path;
+            arrange?.Invoke(context);
             // defaults: what UseAudit() starts from; otherwise no rules, which records every request.
             var options = defaults ? AuditFilterOptions.CreateDefault() : new AuditFilterOptions();
             configure?.Invoke(options);
