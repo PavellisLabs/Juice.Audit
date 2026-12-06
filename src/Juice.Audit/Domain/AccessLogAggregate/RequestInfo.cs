@@ -8,15 +8,17 @@ namespace Juice.Audit.Domain.AccessLogAggregate
         public RequestInfo() { }
         public RequestInfo(string method, string path, string? data, string? queryString, string? headers, string? scheme, string? remoteIpAddress, string requestId, string? host)
         {
-            Method = method;
-            Path = path;
+            // What a client sends (method, path, host, scheme) is cut to its column, not refused: a refused RequestInfo
+            // would lose the whole request part of the record.
+            Method = Validatable.TrimExceededLength(method, LengthConstants.IdentityLength) ?? "";
+            Path = Validatable.TrimExceededLength(path, LengthConstants.NameLength) ?? "";
             Data = data;
             Query = Validatable.TrimExceededLength(queryString, LengthConstants.ShortDescriptionLength);
             Headers = Validatable.TrimExceededLength(headers, LengthConstants.ShortDescriptionLength);
-            Scheme = scheme;
+            Scheme = Validatable.TrimExceededLength(scheme, LengthConstants.IdentityLength);
             RIPA = remoteIpAddress;
             TraceId = requestId;
-            Host = host;
+            Host = Validatable.TrimExceededLength(host, LengthConstants.NameLength);
 
             this.NotExceededLength(Method, LengthConstants.IdentityLength);
             this.NotExceededLength(TraceId, LengthConstants.IdentityLength);
@@ -48,7 +50,7 @@ namespace Juice.Audit.Domain.AccessLogAggregate
         public void SetData(Dictionary<string, object>? data) => Data = data == null ? null : JsonConvert.SerializeObject(data);
 
         /// <summary>Replaces the recorded path, once the route shows which parts are secrets.</summary>
-        public void MaskPath(string path) => Path = path;
+        public void MaskPath(string path) => Path = Validatable.TrimExceededLength(path, LengthConstants.NameLength) ?? "";
 
         /// <summary>
         /// Replaces the recorded body and headers, for the collector's processors (masking, truncation) before the
