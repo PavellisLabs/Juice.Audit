@@ -4,8 +4,9 @@ namespace Juice.Audit.Domain.AccessLogAggregate
 {
     public class ServerInfo : ValueObject
     {
-        public ServerInfo() { }
-        public ServerInfo(string machineName, string osVersion, string? softwareVersion, string appName)
+        // EF Core's: it sets every column.
+        private ServerInfo() { Machine = OS = App = ""; }
+        public ServerInfo(string machineName, string osVersion, string? softwareVersion, string? appName)
         {
             Machine = Validatable.TrimExceededLength(machineName, LengthConstants.NameLength) ?? "";
             OS = Validatable.TrimExceededLength(osVersion, LengthConstants.NameLength) ?? "";

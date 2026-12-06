@@ -7,7 +7,8 @@ namespace Juice.Audit.Domain.AccessLogAggregate
 {
     public class AccessLog : AggregateRoot<INotification>
     {
-        public AccessLog() { }
+        // EF Core's: it sets every column.
+        private AccessLog() { Action = ""; }
         public AccessLog(string action, string? user)
         {
             // Given here, not by the database: a record sent twice is stored once (see AuditId).

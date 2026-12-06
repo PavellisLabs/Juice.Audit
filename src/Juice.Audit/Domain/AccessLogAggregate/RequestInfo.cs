@@ -5,7 +5,8 @@ namespace Juice.Audit.Domain.AccessLogAggregate
 {
     public class RequestInfo : ValueObject
     {
-        public RequestInfo() { }
+        // EF Core's: it sets every column.
+        private RequestInfo() { Method = TraceId = Path = ""; }
         public RequestInfo(string method, string path, string? data, string? queryString, string? headers, string? scheme, string? remoteIpAddress, string requestId, string? host)
         {
             // Every value comes from a client or another producer: each is cut to its column, not refused, since a
