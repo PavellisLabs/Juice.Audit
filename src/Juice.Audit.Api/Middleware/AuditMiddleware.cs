@@ -10,6 +10,7 @@ using Juice.Measurement.Internal;
 using Juice.MultiTenant;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
@@ -427,6 +428,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             private readonly QueryString _query;
             private readonly Endpoint? _endpoint;
             private readonly RouteValueDictionary? _routeValues;
+            private readonly EndpointCapture? _capture;
 
             public Original(HttpContext context)
             {
@@ -435,6 +437,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 var handled = context.Features.Get<IExceptionHandlerPathFeature>();
                 if (status == null && handled == null)
                 {
+                    _capture = new EndpointCapture(context.Features);
                     return;
                 }
                 // The handler's feature wins: an error page that fails too has re-executed the handler's own path.
@@ -454,9 +457,51 @@ namespace Juice.Audit.AspNetCore.Middleware
             public Exception? Error { get; }
             public PathString Path => ReExecutedAs == null ? _context.Request.Path : _path;
             public QueryString Query => ReExecutedAs == null ? _context.Request.QueryString : _query;
-            public Endpoint? Endpoint => ReExecutedAs == null ? _context.GetEndpoint() : _endpoint;
+            public Endpoint? Endpoint
+                => ReExecutedAs != null ? _endpoint : _capture!.Cleared ? _capture.First : _context.GetEndpoint();
             public RouteValueDictionary RouteValues
-                => ReExecutedAs == null ? _context.Request.RouteValues : _routeValues ?? new();
+                => ReExecutedAs != null ? _routeValues ?? new() : _capture!.FirstRouteValues ?? _context.Request.RouteValues;
+        }
+
+        /// <summary>
+        /// Stands in for the request's <see cref="IEndpointFeature"/>, delegating every get and set, and keeps the first
+        /// endpoint set. An error page middleware re-executing the request clears the endpoint (<c>SetEndpoint(null)</c>)
+        /// and does not put it back, and the error page's routing sets its own. On that first clear the original endpoint
+        /// and a copy of its route values are kept (status code pages on net6.0 empty the dictionary in place). An app
+        /// that replaces an endpoint with another never clears it, so its current endpoint stays authoritative.
+        /// </summary>
+        private sealed class EndpointCapture : IEndpointFeature
+        {
+            private readonly IFeatureCollection _features;
+            private readonly IEndpointFeature? _inner;
+            private Endpoint? _own;
+
+            public EndpointCapture(IFeatureCollection features)
+            {
+                _features = features;
+                _inner = features.Get<IEndpointFeature>();
+                features.Set<IEndpointFeature>(this);
+            }
+
+            /// <summary>The first endpoint set.</summary>
+            public Endpoint? First { get; private set; }
+            /// <summary>The first endpoint's route values, copied when it was cleared; <c>null</c> until then.</summary>
+            public RouteValueDictionary? FirstRouteValues { get; private set; }
+            public bool Cleared => FirstRouteValues != null;
+
+            public Endpoint? Endpoint
+            {
+                get => _inner != null ? _inner.Endpoint : _own;
+                set
+                {
+                    if (value == null && First != null && FirstRouteValues == null)
+                    {
+                        FirstRouteValues = _features.Get<IRouteValuesFeature>()?.RouteValues is { } values ? new(values) : new();
+                    }
+                    First ??= value;
+                    if (_inner != null) { _inner.Endpoint = value; } else { _own = value; }
+                }
+            }
         }
 
     }

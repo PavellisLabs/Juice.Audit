@@ -62,9 +62,10 @@ Put `UseAudit()` inside `UseExceptionHandler` and `UseStatusCodePagesWithReExecu
 order records the original request once, with full masking. The stored status of an exception is then 500, even if the
 handler answers another status.
 
-With `UseAudit()` outside them, the request is recorded once as before, with the final status, but a route value in the
-path is not masked when the request fails: the error middleware swaps the endpoint. Don't use that order for routes
-with secret parameters.
+With `UseAudit()` outside them, the request is recorded once, with the final status, and route values in the path are
+masked as well: the error middleware clears the endpoint before it re-executes the request, and `UseAudit()` keeps the
+first endpoint routing assigned and its route values. Inside is still recommended: there an exception keeps its message
+in the record.
 
 Prefer `UseStatusCodePagesWithReExecute` to `UseStatusCodePagesWithRedirects`: a redirect makes the browser send a
 second, separate request to the error page, which is recorded as a request of its own. Keep it out of the records with
