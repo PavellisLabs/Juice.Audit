@@ -11,6 +11,7 @@
         <ProjectReference Include="..\Juice.Audit.Api.Contracts\Juice.Audit.Api.Contracts.csproj" />
         <ProjectReference Include="..\Juice.Audit.EF\Juice.Audit.EF.csproj" />
         <Using Include="Juice.MediatR"/>
+        <InternalsVisibleTo Include="Juice.Audit.Scopes.Tests" />
     </ItemGroup>
 
     <ItemGroup>

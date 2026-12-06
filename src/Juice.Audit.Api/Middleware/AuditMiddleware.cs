@@ -249,10 +249,6 @@ namespace Juice.Audit.AspNetCore.Middleware
         /// <returns>The masked path, or <c>null</c> when it has nothing to mask.</returns>
         private string? MaskedPath(Original original, List<string> secrets, RequestInfo? request)
         {
-            if (request == null)
-            {
-                return null;
-            }
             string path;
             if (original.Endpoint is RouteEndpoint { RoutePattern: var pattern })
             {
@@ -271,7 +267,8 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 return null;
             }
-            return path == request.Path ? null : path;
+            // Without request info (collecting it failed), the path is still masked for the action.
+            return path == request?.Path ? null : path;
         }
 
         /// <summary>The route values of the endpoint's sensitive parameters, longest first.</summary>
@@ -346,7 +343,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             var maskedPath = MaskedPath(original, secrets, record.Request);
             if (maskedPath != null)
             {
-                record.Request!.MaskPath(maskedPath);
+                record.Request?.MaskPath(maskedPath);
                 // The rule's action and groups came from the raw path: match the masked one instead.
                 _filter.IsMatch(maskedPath, context.Request.Method, status, out var maskedRule, out var maskedAction, out routeValues);
                 action = string.IsNullOrEmpty(action) ? null : maskedAction;

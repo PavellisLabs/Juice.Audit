@@ -164,15 +164,15 @@ namespace Juice.Audit.Api.Query
                 x.Request!.Method, x.Request!.Path, (int?)x.Response!.Status, x.Response!.ElapsedMs, x.Server!.App,
                 x.Request!.TraceId, x.IsRestricted);
 
-        private static AccessLogDetail DetailOf(AccessLog log, int dataChanges) => new(
+        internal static AccessLogDetail DetailOf(AccessLog log, int dataChanges) => new(
             log.Id, log.DateTime, log.User, log.TenantId, log.Action, PlainTraceId(log.Request?.TraceId),
             log.IsRestricted, MetadataOf(log.Metadata),
-            log.Request == null ? null : new AccessLogRequest(log.Request.Method, log.Request.Scheme, log.Request.Host,
+            log.Request is null ? null : new AccessLogRequest(log.Request.Method, log.Request.Scheme, log.Request.Host,
                 log.Request.Path, log.Request.Query, log.Request.Headers, log.Request.Data, log.Request.RIPA,
                 log.Request.Zone),
             log.Response == null ? null : new AccessLogResponse(log.Response.Status, log.Response.ElapsedMs,
                 log.Response.Msg, log.Response.Err, log.Response.Headers, log.Response.Data),
-            log.Server == null ? null : new AccessLogServer(log.Server.App, log.Server.AppVer, log.Server.Machine,
+            log.Server is null ? null : new AccessLogServer(log.Server.App, log.Server.AppVer, log.Server.Machine,
                 log.Server.OS),
             dataChanges);
 
