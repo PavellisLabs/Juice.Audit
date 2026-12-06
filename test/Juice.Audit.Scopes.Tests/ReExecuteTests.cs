@@ -80,19 +80,54 @@ namespace Juice.Audit.Scopes.Tests
             JsonConvert.SerializeObject(log).Should().NotContain("abc123");
         }
 
-        // Outside, the error page middleware swaps the endpoint, so route values in the path are not masked (as on release/10): the path is not asserted.
+        // Outside, the error page middleware clears the endpoint and does not restore it: the original one is masked from its capture.
+        // The MVC default and the catch-all route match any error page path, so the masking cannot come from matching the path.
         [Theory]
-        [InlineData(false, "/reset/abc123", 404)]
-        [InlineData(true, "/boom/abc123", 500)]
-        public async Task Outside_the_error_page_the_request_is_one_record_as_before_Async(bool exceptionHandler, string path, int status)
+        [InlineData(false, "reset", 404, null)]
+        [InlineData(true, "boom", 500, null)]
+        [InlineData(false, "reset", 404, "{controller=Home}/{action=Index}/{id?}")]
+        [InlineData(true, "boom", 500, "{controller=Home}/{action=Index}/{id?}")]
+        [InlineData(false, "reset", 404, "{*path}")]
+        [InlineData(true, "boom", 500, "/{slug}")]
+        public async Task Outside_the_error_page_the_request_is_one_masked_record_Async(bool exceptionHandler, string name, int status, string? errorPattern)
         {
-            var run = await RunAsync(Order.Outside, exceptionHandler, "POST", path + "?code=s");
+            var run = await RunAsync(Order.Outside, exceptionHandler, "POST", $"/{name}/abc123?code=s",
+                extraPattern: $"/{name}/{{token}}", errorPattern: errorPattern);
 
             var log = run.Records.Should().ContainSingle().Subject.AccessLog;
-            log.Request!.Path.Should().StartWith(path[..(path.LastIndexOf('/') + 1)]);
+            log.Request!.Path.Should().Be($"/{name}/***");
             log.Request.Query.Should().Be("?code=***");
+            log.Action.Should().Be($"{name}_***");
             log.Response!.Status.Should().Be(status);
             ReExecutedAs(log).Should().BeNull();
+            JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        [Fact]
+        public async Task An_endpoint_replaced_by_the_app_without_an_error_page_is_kept_Async()
+        {
+            using var provider = Build(extra: s => s.AddMetrics().AddSingleton(new DiagnosticListener("test")));
+            var app = new ApplicationBuilder(provider);
+            app.UseAudit("test");
+            app.Run(context =>
+            {
+                context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/plain"), 0, null, null));
+                context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/reset/{token}"), 0, null, null));
+                context.Request.RouteValues["token"] = "abc123";
+                return Task.CompletedTask;
+            });
+            var pipeline = app.Build();
+            using var scope = provider.CreateScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Method = "POST";
+            http.Request.Path = "/reset/abc123";
+
+            await pipeline(http);
+
+            var log = provider.Records().Should().ContainSingle().Subject.AccessLog;
+            log.Request!.Path.Should().Be("/reset/***");
+            http.GetEndpoint().Should().BeOfType<RouteEndpoint>().Which.RoutePattern.RawText.Should().Be("/reset/{token}");
+            http.Request.RouteValues["token"].Should().Be("abc123");
         }
 
         [Fact]
@@ -190,7 +225,7 @@ namespace Juice.Audit.Scopes.Tests
         /// for <c>/missing</c> and <c>/reset/*</c> and throws for <c>/boom</c>; the error page answers 200.
         /// </summary>
         private static async Task<Run> RunAsync(Order order, bool exceptionHandler, string method, string pathAndQuery, string? extraPattern = default, bool nested = false,
-            Action<AuditFilterOptions>? filter = default)
+            Action<AuditFilterOptions>? filter = default, string? errorPattern = default)
         {
             using var provider = Build(extra: s => s.AddMetrics().AddSingleton(new DiagnosticListener("test")));
             var app = new ApplicationBuilder(provider);
@@ -199,7 +234,8 @@ namespace Juice.Audit.Scopes.Tests
             if (!exceptionHandler) { app.UseStatusCodePagesWithReExecute("/error/{0}"); }
             app.Use((context, next) =>
             {
-                foreach (var pattern in extraPattern == null ? Patterns : Patterns.Prepend(extraPattern))
+                var patterns = errorPattern == null ? Patterns : Patterns.Where(p => !p.StartsWith("/error")).Append(errorPattern);
+                foreach (var pattern in extraPattern == null ? patterns : patterns.Prepend(extraPattern))
                 {
                     var values = new RouteValueDictionary();
                     if (new TemplateMatcher(TemplateParser.Parse(pattern), new()).TryMatch(context.Request.Path, values))
