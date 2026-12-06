@@ -107,7 +107,7 @@ export class TraceRef {
         @for (r of rows(); track r.id) {
           <tr>
             <td class="ja-nowrap">{{ r.dateTime | date: 'MMM d, HH:mm:ss' }}</td>
-            <td>{{ r.user || '—' }}@if (r.tenantId) { <div class="ja-muted ja-small">{{ r.tenantId }}</div> }</td>
+            <td>{{ r.user || '—' }}</td>
             <td><a [routerLink]="['access-logs', r.id] | jaLink" [queryParams]="ctx.keep()">{{ r.action }}</a>
               @if (r.method || r.path) { <div class="ja-muted ja-small ja-mono">{{ r.method }} {{ r.path }}</div> }
               @if (r.isRestricted) { <span class="ja-badge ja-tone-warn">restricted</span> }</td>
@@ -141,7 +141,7 @@ export class AccessLogTable {
         @for (c of rows(); track c.id) {
           <tr>
             <td class="ja-nowrap"><a [routerLink]="['data-changes', c.id] | jaLink" [queryParams]="ctx.keep()">{{ c.dateTime | date: 'MMM d, HH:mm:ss' }}</a></td>
-            <td>{{ c.user || '—' }}@if (c.tenantId) { <div class="ja-muted ja-small">{{ c.tenantId }}</div> }</td>
+            <td>{{ c.user || '—' }}</td>
             <td><ja-action [action]="c.action" /></td>
             <td class="ja-mono">{{ c.schema ? c.schema + '.' : '' }}{{ c.table }}@if (c.database) { <div class="ja-muted ja-small">{{ c.database }}</div> }</td>
             <td class="ja-mono ja-small">{{ c.keys | jaKeys }}</td>

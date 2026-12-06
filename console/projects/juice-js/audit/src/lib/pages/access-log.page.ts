@@ -28,7 +28,6 @@ import { AuditContextBar, DataChangeTable, KeyValueTable, StatusBadge, TraceRef 
         <span>{{ l.dateTime | date: 'MMM d, y, HH:mm:ss.SSS' }}</span>
         <span>{{ l.response?.elapsedMs | jaDuration }}</span>
         <span>by <strong>{{ l.user || 'no user' }}</strong></span>
-        @if (l.tenantId) { <span class="ja-muted">tenant {{ l.tenantId }}</span> }
         @if (l.isRestricted) { <span class="ja-badge ja-tone-warn">restricted</span> }
         <span class="ja-muted">trace <ja-trace-ref [traceId]="l.traceId" [short]="false" /></span>
       </div>

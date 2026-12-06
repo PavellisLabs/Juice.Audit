@@ -22,8 +22,8 @@ namespace Microsoft.AspNetCore.Builder
         /// </list>
         /// Lists take <c>from</c>, <c>to</c> (ISO 8601; default the last 24 hours), <c>limit</c> (1–200, default 50) and
         /// <c>cursor</c>, and return newest first with a <c>nextCursor</c>. The records are read through
-        /// <see cref="AuditDbContext"/>, so a tenant sees only its own and the root tenant all of them; register it
-        /// with <c>ConfigureAuditDefault()</c> or <c>ConfigureAuditGrpcHost()</c>.
+        /// <see cref="AuditDbContext"/>. A single-tenant deployment shows no tenant; in a multi-tenant host a tenant sees
+        /// its own records and the root (no tenant) sees all. Register it with <c>ConfigureAuditDefault()</c> or <c>ConfigureAuditGrpcHost()</c>.
         /// </summary>
         /// <param name="endpoints">The app.</param>
         /// <param name="prefix">Where to map them.</param>

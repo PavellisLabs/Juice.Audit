@@ -29,7 +29,6 @@ import { AccessLogTable, ActionBadge, AuditContextBar, ChangeDiff, TraceRef } fr
         <ja-action [action]="c.action" />
         <span>{{ c.dateTime | date: 'MMM d, y, HH:mm:ss.SSS' }}</span>
         <span>by <strong>{{ c.user || 'no user' }}</strong></span>
-        @if (c.tenantId) { <span class="ja-muted">tenant {{ c.tenantId }}</span> }
         <span class="ja-mono">{{ c.keys | jaKeys }}</span>
         @if (c.database) { <span class="ja-muted">database {{ c.database }}</span> }
         <span class="ja-muted">trace <ja-trace-ref [traceId]="c.traceId" [short]="false" /></span>
