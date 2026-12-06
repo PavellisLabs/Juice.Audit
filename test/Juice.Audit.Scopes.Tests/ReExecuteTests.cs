@@ -4,6 +4,8 @@ using Juice.Audit.AspNetCore.Extensions;
 using Juice.Audit.AspNetCore.Middleware;
 using Juice.Audit.Domain.AccessLogAggregate;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -101,6 +103,39 @@ namespace Juice.Audit.Scopes.Tests
             log.Response!.Status.Should().Be(status);
             ReExecutedAs(log).Should().BeNull();
             JsonConvert.SerializeObject(log).Should().NotContain("abc123");
+        }
+
+        // WebApplication runs UseRouting() at the start unless the app calls it, so routing has set the endpoint before UseAudit() runs.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task A_web_app_with_routing_before_UseAudit_masks_route_values_Async(bool explicitRouting)
+        {
+            IServiceCollection? services = null;
+            Build(extra: s => services = s).Dispose();
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            foreach (var descriptor in services!) { builder.Services.Add(descriptor); }
+            await using var app = builder.Build();
+            if (explicitRouting) { app.UseRouting(); }
+            app.UseAudit("test");
+            app.UseExceptionHandler("/error");
+            app.UseStatusCodePagesWithReExecute("/error/{0}");
+            app.MapPost("/boom/{token}", (string token) => { throw new InvalidOperationException("boom"); });
+            app.MapPost("/reset/{token}", (string token) => Results.NotFound());
+            app.MapMethods("/error", new[] { "POST" }, () => "error");
+            app.MapMethods("/error/{status}", new[] { "POST" }, (string status) => "error");
+            await app.StartAsync();
+
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            (await client.PostAsync("/boom/abc111?code=s", null)).StatusCode.Should().Be(System.Net.HttpStatusCode.InternalServerError);
+            (await client.PostAsync("/reset/abc222?code=s", null)).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+            for (var i = 0; i < 100 && app.Services.Records().Count < 2; i++) { await Task.Delay(20); }
+
+            var logs = app.Services.Records().Select(r => r.AccessLog).ToList();
+            logs.Select(l => l.Request!.Path.ToString()).Should().BeEquivalentTo("/boom/***", "/reset/***");
+            JsonConvert.SerializeObject(logs).Should().NotContain("abc111").And.NotContain("abc222");
         }
 
         [Fact]
