@@ -168,6 +168,56 @@ namespace Juice.Audit.Scopes.Tests
                 .Should().Equal(typeof(HeaderRedactionProcessor), typeof(FieldMaskingProcessor), typeof(TruncationProcessor));
         }
 
+        [Theory(DisplayName = "Sensitive keys are masked at any depth, arrays and objects included")]
+        [InlineData("{\"user\":{\"name\":\"a\",\"password\":\"x\"}}", "{\"user\":{\"name\":\"a\",\"password\":\"***\"}}")]
+        [InlineData("{\"items\":[{\"token\":\"t\"},{\"id\":1}]}", "{\"items\":[{\"token\":\"***\"},{\"id\":1}]}")]
+        [InlineData("{\"a\":{\"secret\":{\"k\":1}}}", "{\"a\":{\"secret\":\"***\"}}")]
+        [InlineData("{\"a\":{\"codes\":[1,2]}}", "{\"a\":{\"codes\":[\"***\"]}}")]
+        [InlineData("{\"ReturnUrl\":[\"/cb?code=abc\"],\"n\":\"a?b=1\"}", "{\"ReturnUrl\":[\"/cb?code=***\"],\"n\":\"a?b=1\"}")]
+        [InlineData("{\"next\":\"/cb?code=abc\"}", "{\"next\":\"/cb?code=***\"}")]
+        public async Task Nested_keys_and_url_values_are_masked_Async(string body, string expected)
+        {
+            var stored = await StoreAsync(Access(body: body));
+
+            stored.Request!.Data.Should().Be(expected);
+        }
+
+        [Fact(DisplayName = "Keys are looked into down to depth 8, no deeper")]
+        public async Task Depth_cap_Async()
+        {
+            static string Nest(int keyDepth) => string.Concat(Enumerable.Repeat("{\"a\":", keyDepth - 1)) + "{\"password\":\"x\"}"
+                + new string('}', keyDepth - 1);
+
+            var at8 = await StoreAsync(Access(body: Nest(8)));
+            var at9 = await StoreAsync(Access(body: Nest(9)));
+
+            at8.Request!.Data.Should().Be(Nest(8).Replace("\"x\"", "\"***\""));
+            at9.Request!.Data.Should().Be(Nest(9));
+        }
+
+        [Fact(DisplayName = "A body with nested masks already in place, invalid, or with trailing content is the same instance")]
+        public async Task Nested_unchanged_bodies_keep_their_instance_Async()
+        {
+            var processor = new FieldMaskingProcessor(Options.Create(new AuditCollectorOptions()));
+            foreach (var body in new[] { "{\"a\":{\"password\":\"***\",\"c\":[{\"token\":\"***\"}]}}", "{\"a\":{\"password\":\"x\"}", "{\"a\":{\"password\":\"x\"}} {}",
+                "[{\"a\":{\"password\":\"x\"}}]" })
+            {
+                var access = Access(body);
+
+                await processor.ProcessAsync(new AuditRecordEnvelope(access), TestContext.Current.CancellationToken);
+
+                access.Request!.Data.Should().BeSameAs(body);
+            }
+        }
+
+        [Fact(DisplayName = "A Referer's URL-valued parameter is masked one level in")]
+        public async Task Referer_nested_url_is_masked_Async()
+        {
+            var stored = await StoreAsync(Access(headers: "{\"Referer\":[\"https://app/login?ReturnUrl=%2Fconnect%2Fauthorize%3Fcode%3Dabc\"]}"));
+
+            stored.Request!.Headers.Should().NotContain("abc").And.Contain("https://app/login?ReturnUrl=");
+        }
+
         [Theory(DisplayName = "A body that is not a JSON object is stored as it came")]
         [InlineData("password=p&user=a")]
         [InlineData("[{\"password\":\"p\"}]")]

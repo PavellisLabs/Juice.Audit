@@ -7,7 +7,7 @@ using Newtonsoft.Json;
 namespace Juice.Audit.Collector
 {
     /// <summary>
-    /// Masks, in an access record's request, the sensitive top-level keys of a JSON object body, the query parameters
+    /// Masks, in an access record's request, the sensitive keys of a JSON object body (to depth 8), the query parameters
     /// and the query of a <c>Referer</c> header (<see cref="AuditCollectorOptions.MaskFields"/>), as <c>UseAudit()</c>
     /// does since 10.7.2, for records from older apps. A body that is not a JSON object is left as it is. Runs before
     /// <see cref="TruncationProcessor"/>, which could cut a secret in two.
@@ -23,6 +23,9 @@ namespace Juice.Audit.Collector
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
         private static readonly Regex StringValue = new(@"""((?:[^""\\]|\\.)*)(""|\\?$)",RegexOptions.CultureInvariant);
+
+        /// <summary>Keys nested deeper than this (the body's own keys are depth 1) are copied unchanged.</summary>
+        private const int MaxKeyDepth = 8;
 
         private readonly SensitiveFields? _fields;
 
@@ -66,8 +69,8 @@ namespace Juice.Audit.Collector
             => query[0] == '?' ? fields.MaskQuery(query) : fields.MaskQuery("?" + query).Substring(1);
 
         /// <summary>
-        /// Rewrites the top-level properties of a JSON object as they are read, so nothing is built in memory but the
-        /// result, and nesting is no limit. A body that is invalid or no object is returned unchanged.
+        /// Rewrites a JSON object as it is read, so nothing is built in memory but the result. A body that is invalid or
+        /// no object is returned unchanged.
         /// </summary>
         private static string? MaskData(string? data, SensitiveFields fields)
         {
@@ -84,37 +87,7 @@ namespace Juice.Audit.Collector
                 }
                 var result = new StringBuilder(data.Length);
                 using var writer = new JsonTextWriter(new StringWriter(result));
-                var changed = false;
-                writer.WriteStartObject();
-                while (reader.Read() && reader.TokenType == JsonToken.PropertyName)
-                {
-                    var name = (string)reader.Value!;
-                    writer.WritePropertyName(name);
-                    reader.Read();
-                    if (!fields.IsSensitive(name))
-                    {
-                        writer.WriteToken(reader);
-                        continue;
-                    }
-                    // Keeps the shape UseAudit() writes: ["***"] for form fields, "***" for route values.
-                    var isArray = reader.TokenType == JsonToken.StartArray;
-                    changed |= !IsMask(reader);
-                    reader.Skip();
-                    if (isArray)
-                    {
-                        writer.WriteStartArray();
-                    }
-                    writer.WriteValue(SensitiveFields.Mask);
-                    if (isArray)
-                    {
-                        writer.WriteEndArray();
-                    }
-                }
-                if (reader.TokenType != JsonToken.EndObject)
-                {
-                    return data;
-                }
-                writer.WriteEndObject();
+                var changed = MaskValue(reader, writer, fields);
                 writer.Flush();
                 // Anything after the object makes the body invalid: Read() throws.
                 return !reader.Read() && changed ? result.ToString() : data;
@@ -122,6 +95,67 @@ namespace Juice.Audit.Collector
             catch (JsonException)
             {
                 return data;
+            }
+        }
+
+        /// <summary>
+        /// Copies the value the reader is on, masking the sensitive keys and the URLs in string values inside it.
+        /// Containers deeper than <see cref="MaxKeyDepth"/> are copied as they are, which bounds the recursion.
+        /// </summary>
+        private static bool MaskValue(JsonReader reader, JsonWriter writer, SensitiveFields fields)
+        {
+            var changed = false;
+            switch (reader.TokenType)
+            {
+                case JsonToken.StartObject when reader.Depth < MaxKeyDepth:
+                    writer.WriteStartObject();
+                    while (reader.Read() && reader.TokenType == JsonToken.PropertyName)
+                    {
+                        var name = (string)reader.Value!;
+                        writer.WritePropertyName(name);
+                        reader.Read();
+                        if (!fields.IsSensitive(name))
+                        {
+                            changed |= MaskValue(reader, writer, fields);
+                            continue;
+                        }
+                        // Keeps the shape UseAudit() writes: ["***"] for form fields, "***" for route values.
+                        var isArray = reader.TokenType == JsonToken.StartArray;
+                        changed |= !IsMask(reader);
+                        reader.Skip();
+                        if (isArray)
+                        {
+                            writer.WriteStartArray();
+                        }
+                        writer.WriteValue(SensitiveFields.Mask);
+                        if (isArray)
+                        {
+                            writer.WriteEndArray();
+                        }
+                    }
+                    // A comment, say, ends the loop early: not a body to rewrite.
+                    if (reader.TokenType != JsonToken.EndObject)
+                    {
+                        throw new JsonReaderException("Unexpected token " + reader.TokenType);
+                    }
+                    writer.WriteEndObject();
+                    return changed;
+                case JsonToken.StartArray when reader.Depth < MaxKeyDepth:
+                    writer.WriteStartArray();
+                    while (reader.Read() && reader.TokenType != JsonToken.EndArray)
+                    {
+                        changed |= MaskValue(reader, writer, fields);
+                    }
+                    writer.WriteEndArray();
+                    return changed;
+                case JsonToken.String:
+                    var text = (string)reader.Value!;
+                    var masked = fields.MaskNested(text);
+                    writer.WriteValue(masked);
+                    return masked != text;
+                default:
+                    writer.WriteToken(reader);
+                    return false;
             }
         }
 

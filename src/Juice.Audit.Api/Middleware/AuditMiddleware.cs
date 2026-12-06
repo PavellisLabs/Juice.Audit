@@ -357,7 +357,8 @@ namespace Juice.Audit.AspNetCore.Middleware
                 if (context.Request.HasFormContentType)
                 {
                     dict = context.Request.Form.ToDictionary(kvp => kvp.Key,
-                        kvp => (object)(_filter.IsSensitiveField(kvp.Key) ? new StringValues(AuditFilterOptions.Mask) : kvp.Value));
+                        kvp => (object)(_filter.IsSensitiveField(kvp.Key) ? new StringValues(AuditFilterOptions.Mask)
+                            : new StringValues(kvp.Value.Select(v => _filter.MaskNested(v!)).ToArray())));
                 }
                 if (routeValues != null)
                 {
