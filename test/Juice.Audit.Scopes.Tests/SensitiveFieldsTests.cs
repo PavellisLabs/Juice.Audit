@@ -314,8 +314,19 @@ namespace Juice.Audit.Scopes.Tests
             Uri.UnescapeDataString(query.Split('&')[0]).Should().Be("?returnUrl=/cb?code=***&state=x");
         }
 
+        [Fact]
+        public async Task A_token_in_a_url_valued_parameters_fragment_is_masked_Async()
+        {
+            using var provider = Build();
+
+            await InvokeAsync(provider, query: "?returnUrl=%2Fcb%23access_token%3Dabc%26state%3Dx");
+
+            Uri.UnescapeDataString(provider.Records().Single().AccessLog.Request!.Query!).Should().Be("?returnUrl=/cb#access_token=***&state=x");
+        }
+
         [Theory]
         [InlineData("?r=%2Fa%3Fnext%3D%252Fb%253Fcode%253Dabc")]
+        [InlineData("?r=%2Fdocs%23intro")]
         [InlineData("?q=a%20b+c&returnUrl=%2Fhome")]
         public async Task Only_one_level_is_looked_into_and_unchanged_values_keep_their_encoding_Async(string query)
         {
