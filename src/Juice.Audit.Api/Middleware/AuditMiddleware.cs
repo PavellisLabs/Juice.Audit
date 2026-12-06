@@ -481,6 +481,8 @@ namespace Juice.Audit.AspNetCore.Middleware
                 _features = features;
                 _inner = features.Get<IEndpointFeature>();
                 features.Set<IEndpointFeature>(this);
+                // Routing may already have run (WebApplication, UseRouting() before UseAudit()).
+                First = _inner?.Endpoint;
             }
 
             /// <summary>The first endpoint set.</summary>
