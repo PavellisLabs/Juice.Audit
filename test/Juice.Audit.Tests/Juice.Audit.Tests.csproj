@@ -31,4 +31,9 @@
         <PackageReference Include="Juice.XUnit" Version="$(JuiceVersion)" />
         <PackageReference Label="Integration tests" Include="Microsoft.AspNetCore.Mvc.Testing" Version="$(MvcTesting)" />
     </ItemGroup>
+
+    <ItemGroup Label="Patched transitive packages (NuGet audit, Juice.Audit#37)">
+        <PackageReference Include="System.Security.Cryptography.Xml" Version="$(MicrosoftExtensionsVersion)" />
+        <PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="$(MicrosoftExtensionsVersion)" Condition="'$(TargetFramework)' == 'net10.0'" />
+    </ItemGroup>
 </Project>
