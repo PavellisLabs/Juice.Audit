@@ -52,7 +52,7 @@ Every feature MUST ship as an independently publishable NuGet package under `src
   `Api.Contracts` holds only generated gRPC types and sits at the bottom, so that the gRPC client in `Juice.Audit`
   can use it.
 - No package may depend on a layer above it; no circular dependencies.
-- Optional integrations (Messaging, Measurement stores) MUST live in their own package or be resolved as optional
+- Optional integrations (Messaging) MUST live in their own package or be resolved as optional
   services, so an app pays only for what it uses.
 
 **Rationale**: Apps include only the audit pieces they need, keeping their dependency footprint small.
@@ -114,7 +114,7 @@ Auditing MUST NOT make a request, message or job fail, hang, or change its resul
   lives in `Directory.Build.props`.
 - **ORM**: EF Core, version-matched per target (`EFVersion`). Schema changes MUST ship migrations for both
   PostgreSQL (`Juice.Audit.EF.PostgreSQL`) and SQL Server (`Juice.Audit.EF.SqlServer`).
-- **Juice packages**: `JuiceVersion`, `JuiceMessagingVersion`, `JuiceMeasurement` in `Directory.Build.props`; local
+- **Juice packages**: `JuiceVersion`, `JuiceMessagingVersion` in `Directory.Build.props`; local
   builds use `-alpha.*` references.
 - **Remote transport**: gRPC (`GrpcVersion`, `ProtobufVersion`); contracts in `Juice.Audit.Api.Contracts/Protos`.
   Proto changes MUST be backward compatible (add fields and RPCs; never renumber or remove).

@@ -26,8 +26,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Juice.Measurement.Stores.EF.PostgreSQL" Version="$(JuiceMeasurement)" />
-        <PackageReference Include="Juice.Measurement.Stores.EF.SqlServer" Version="$(JuiceMeasurement)" />
     </ItemGroup>
 
     <ItemGroup Label="Migrations">

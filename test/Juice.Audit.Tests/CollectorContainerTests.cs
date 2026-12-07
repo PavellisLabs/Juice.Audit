@@ -294,7 +294,6 @@ namespace Juice.Audit.Tests
                 env["Audit__RabbitMQ__Password"] = "guest";
                 // juice.audit to RabbitMQ instead of the in-process consumer.
                 env["Messaging__PublishingPolicies__Rules__0__Publishers__0__Key"] = "rabbitmq";
-                env["Measurement__DatabaseProvider"] = "PostgreSQL";
                 env["ConnectionStrings__PostgreConnection"] =
                     $"Host=127.0.0.1;Port={DbPort};Database=sample;Username=audit;Password={DbPassword}";
 

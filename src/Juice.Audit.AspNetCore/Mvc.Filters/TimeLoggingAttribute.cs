@@ -16,8 +16,9 @@ namespace Juice.Audit.AspNetCore.Mvc.Filters
         /// </summary>
         public string? Name { get; set; }
         /// <summary>
-        /// The scope id of the action that will be logged.
+        /// Has no effect: it named the root scope in a Juice.Measurement time store, which Juice.Audit no longer writes (#55).
         /// </summary>
+        [Obsolete("Has no effect: Juice.Audit no longer writes a time store (#55); the request's trace holds its timing.")]
         public string? ScopeId { get; set; }
 
         /// <summary>
@@ -44,10 +45,6 @@ namespace Juice.Audit.AspNetCore.Mvc.Filters
                 if (!string.IsNullOrEmpty(Name))
                 {
                     contextAccessor.AuditContext.SetAction(Name);
-                }
-                if (!string.IsNullOrEmpty(ScopeId))
-                {
-                    contextAccessor.AuditContext.Items["ScopeId"] = ScopeId;
                 }
             }
         }

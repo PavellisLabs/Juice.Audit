@@ -5,7 +5,6 @@ using Juice.Audit.EF;
 using Juice.Audit.Tests.Host.Sample;
 using Juice.Domain.Events;
 using Juice.EF.Extensions;
-using Juice.Measurement.Stores.EF;
 using Juice.MediatR;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -49,18 +48,6 @@ if (!string.IsNullOrEmpty(rabbit["Host"]))
         r.AddProducer("rabbitmq", "rabbitmq");
     }));
 }
-
-builder.Services.AddExecutionTimeMeasurement();
-builder.Services.AddMeasurementEFStores(builder.Configuration, options =>
-{
-    // The time store's database: SQL Server unless Measurement:DatabaseProvider names another (the collector
-    // end-to-end tests use the collector stack's PostgreSQL).
-    var provider = builder.Configuration["Measurement:DatabaseProvider"];
-    if (!string.IsNullOrWhiteSpace(provider))
-    {
-        options.DatabaseProvider = provider;
-    }
-});
 
 builder.Services.AddMediatR(options => { options.RegisterServicesFromAssemblyContaining<Program>(); });
 
@@ -197,8 +184,6 @@ async Task MigrateAsync(WebApplication app)
     {
         await db.MigrateAsync();
     }
-    var db1 = scope.ServiceProvider.GetRequiredService<MeasurementDbContext>();
-    await db1.MigrateAsync();
     if (!string.IsNullOrEmpty(app.Configuration["Audit:RabbitMQ:Host"]))
     {
         // The exchange the outbox publishes juice.audit to.

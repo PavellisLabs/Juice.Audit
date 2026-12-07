@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using Juice.Audit.Domain.AccessLogAggregate;
-using Juice.Measurement;
-using Juice.Measurement.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -72,16 +70,12 @@ namespace Juice.Audit.Api.Scopes
             }
 
             var clock = Stopwatch.StartNew();
-            // The obsolete time store's tracker (#55), shared with the mediator: dispose only one made here.
-            var tracker = AuditRecorder.TimeStoreTracker(_services);
-            var ownedTracker = tracker is not null && _services.GetService<ITimeTracker>() is null;
             var ended = new AuditScopeOutcome(500);
             try
             {
                 T result;
                 // The work's span: outside any activity it is the root that keeps the work in one trace.
                 using (AuditTracing.Source.StartActivity(request.Action))
-                using (tracker?.BeginScope("Invoke"))
                 {
                     result = await next();
                 }
@@ -95,11 +89,7 @@ namespace Juice.Audit.Api.Scopes
             }
             finally
             {
-                await CloseAsync(request, ended, clock.Elapsed, tracker, activity, traceId);
-                if (ownedTracker)
-                {
-                    tracker!.Dispose();
-                }
+                await CloseAsync(request, ended, clock.Elapsed, activity, traceId);
             }
         }
 
@@ -128,8 +118,8 @@ namespace Juice.Audit.Api.Scopes
             }
         }
 
-        private async Task CloseAsync(AuditScopeRequest request, AuditScopeOutcome outcome, TimeSpan elapsed, ITimeTracker? tracker,
-            Activity? activity, string traceId)
+        private async Task CloseAsync(AuditScopeRequest request, AuditScopeOutcome outcome, TimeSpan elapsed, Activity? activity,
+            string traceId)
         {
             try
             {
@@ -171,7 +161,7 @@ namespace Juice.Audit.Api.Scopes
 
                 if (isTimeExceeded || isMeasureRequested)
                 {
-                    await AuditRecorder.SaveTimeAsync(_services, auditContext, tracker, activity, traceId, _logger);
+                    AuditRecorder.MarkTimeLogged(activity);
                 }
             }
             catch (Exception ex)

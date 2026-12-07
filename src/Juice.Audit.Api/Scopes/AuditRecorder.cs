@@ -2,9 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using Juice.Audit.AspNetCore.Middleware;
 using Juice.Audit.Domain.AccessLogAggregate;
-using Juice.Measurement;
-using Juice.Measurement.Internal;
-using Juice.Measurement.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -38,7 +35,7 @@ namespace Juice.Audit.Api.Scopes
                 );
         }
 
-        /// <summary>The scope's own span, not a time tracker scope's.</summary>
+        /// <summary>The scope's own span.</summary>
         public static void SetSpanId(AuditContext auditContext, Activity? activity)
         {
             if (activity is { IdFormat: ActivityIdFormat.W3C })
@@ -108,35 +105,13 @@ namespace Juice.Audit.Api.Scopes
         }
 
         /// <summary>
-        /// A time tracker for the obsolete time store (#55): only when the app registered an <see cref="ITimeRepository"/>, else null.
-        /// The request's spans hold its timing instead (<see cref="AuditTracing.SourceName"/> and the host's own).
+        /// Time logging matched: tags the traced span, whose trace holds the timing (#55).
         /// </summary>
-        public static ITimeTracker? TimeStoreTracker(IServiceProvider services)
-            => services.GetService<ITimeRepository>() is null ? null : services.GetService<ITimeTracker>() ?? new TimeTracker();
-
-        /// <summary>
-        /// Time logging matched: tags the traced span, and with the obsolete time store (#55) saves the tracker's records to it; never throws.
-        /// </summary>
-        public static async Task SaveTimeAsync(IServiceProvider services, AuditContext auditContext, ITimeTracker? tracker,
-            Activity? activity, string traceId, ILogger logger)
+        public static void MarkTimeLogged(Activity? activity)
         {
             if (activity is { Recorded: true })
             {
                 activity.SetTag(AuditMiddleware.TimeLoggedTag, true);
-            }
-            if (tracker is null)
-            {
-                return;
-            }
-            try
-            {
-                var actionName = auditContext.AccessRecord.Action;
-                await services.GetRequiredService<ITimeRepository>().SaveTrackDataAsync(tracker, traceId,
-                    auditContext.Items.GetValueOrDefault("ScopeId") as string ?? actionName, actionName);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error while saving execution time trace data");
             }
         }
     }
