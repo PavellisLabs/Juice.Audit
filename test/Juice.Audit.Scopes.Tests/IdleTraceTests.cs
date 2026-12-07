@@ -5,7 +5,7 @@ using Juice.Audit.Api.Scopes;
 using Juice.Audit.Commands;
 using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Audit.Export;
-using Juice.Measurement;
+using Juice.Audit.Api;
 using Juice.MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -113,7 +113,7 @@ namespace Juice.Audit.Scopes.Tests
                 return ValueTask.FromResult(true);
             });
 
-            var invoke = spans.Stopped.Single(s => s.Source.Name == TimeTrackerActivitySource.Name && s.OperationName == "Invoke");
+            var invoke = spans.Stopped.Single(s => s.Source.Name == AuditTracing.SourceName && s.OperationName == "work");
             invoke.ParentId.Should().BeNull("outside an activity the scope is the root");
             var calls = spans.Stopped.Where(s => s.Source == Test).ToList();
             calls.Select(s => s.OperationName).Should().BeEquivalentTo("select", "update");
@@ -132,9 +132,8 @@ namespace Juice.Audit.Scopes.Tests
                 await RunScopeAsync(provider);
             }
 
-            var scopes = spans.Stopped.Where(s => s.Source.Name == TimeTrackerActivitySource.Name).ToList();
-            scopes.Should().Contain(s => s.OperationName == "Invoke");
-            scopes.Should().OnlyContain(s => s.ParentId != null, "each scope span is a child, none a root");
+            spans.Stopped.Should().ContainSingle(s => s.Source.Name == AuditTracing.SourceName && s.OperationName == "work")
+                .Which.ParentId.Should().NotBeNull("the scope span is a child of the request's");
         }
 
         private static async Task RunScopeAsync(IServiceProvider provider, Func<ValueTask<bool>>? work = null)

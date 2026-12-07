@@ -71,15 +71,17 @@ namespace Juice.Audit.Api.Scopes
                 return await next();
             }
 
-            // The scope's tracker is shared with the mediator: dispose only one made here.
-            var tracker = _services.GetService<ITimeTracker>();
-            var ownedTracker = tracker == null;
-            tracker ??= new TimeTracker();
+            var clock = Stopwatch.StartNew();
+            // The obsolete time store's tracker (#55), shared with the mediator: dispose only one made here.
+            var tracker = AuditRecorder.TimeStoreTracker(_services);
+            var ownedTracker = tracker is not null && _services.GetService<ITimeTracker>() is null;
             var ended = new AuditScopeOutcome(500);
             try
             {
                 T result;
-                using (tracker.BeginScope("Invoke"))
+                // The work's span: outside any activity it is the root that keeps the work in one trace.
+                using (AuditTracing.Source.StartActivity(request.Action))
+                using (tracker?.BeginScope("Invoke"))
                 {
                     result = await next();
                 }
@@ -93,10 +95,10 @@ namespace Juice.Audit.Api.Scopes
             }
             finally
             {
-                await CloseAsync(request, ended, tracker, activity, traceId);
+                await CloseAsync(request, ended, clock.Elapsed, tracker, activity, traceId);
                 if (ownedTracker)
                 {
-                    tracker.Dispose();
+                    tracker!.Dispose();
                 }
             }
         }
@@ -126,13 +128,12 @@ namespace Juice.Audit.Api.Scopes
             }
         }
 
-        private async Task CloseAsync(AuditScopeRequest request, AuditScopeOutcome outcome, ITimeTracker tracker,
+        private async Task CloseAsync(AuditScopeRequest request, AuditScopeOutcome outcome, TimeSpan elapsed, ITimeTracker? tracker,
             Activity? activity, string traceId)
         {
             try
             {
                 var auditContext = _accessor.AuditContext;
-                var elapsed = tracker.ElapsedTime;
                 var isMeasureRequested = auditContext.IsRequestedForMeasureLog(elapsed);
                 var isTimeExceeded = _options.ExecutionTimeThreshold.HasValue
                     && elapsed.TotalMilliseconds > _options.ExecutionTimeThreshold;
@@ -165,7 +166,7 @@ namespace Juice.Audit.Api.Scopes
                         }
                         response.SetResponseInfo(outcome.Status, "", (long)elapsed.TotalMilliseconds);
                     });
-                    await AuditRecorder.PersistAsync(_services, auditContext, tracker, _logger);
+                    await AuditRecorder.PersistAsync(_services, auditContext, _logger);
                 }
 
                 if (isTimeExceeded || isMeasureRequested)

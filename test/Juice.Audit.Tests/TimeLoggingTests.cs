@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using FluentAssertions;
+using Juice.Audit.Api;
 using Juice.Audit.AspNetCore.Middleware;
 using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Audit.Domain.DataAuditAggregate;
@@ -13,7 +14,7 @@ namespace Juice.Audit.Tests
 {
     public class TimeLoggingTests
     {
-        [Fact(DisplayName = "A registered time store should get the records, and a traced request's span the tag")]
+        [Fact(DisplayName = "The obsolete time store, when registered, should still get the records, and a traced request's span the tag")]
         public async Task Traced_request_should_save_and_tag_Async()
         {
             using var activity = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
@@ -50,15 +51,35 @@ namespace Juice.Audit.Tests
             summary.Name.Should().Be("api_test");
         }
 
-        [Fact(DisplayName = "Without a time store the timing should be logged")]
-        public async Task Without_a_store_the_timing_should_be_logged_Async()
+        [Fact(DisplayName = "Without a time store the span is tagged and no timing table is logged")]
+        public async Task Without_a_store_no_timing_table_Async()
         {
-            Activity.Current = null;
+            using var activity = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
+            activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
 
             var logs = await InvokeMiddlewareAsync(timeRepository: null);
 
-            logs.Should().Contain(l => l.Level == LogLevel.Information
-                && l.Message.StartsWith("Execution time of api_test, trace request-1") && l.Message.Contains("Invoke"));
+            activity.GetTagItem(AuditMiddleware.TimeLoggedTag).Should().Be(true);
+            logs.Should().NotContain(l => l.Message.StartsWith("Execution time of"));
+        }
+
+        [Fact(DisplayName = "Saving the record should be an audit.persist span of the Juice.Audit source, in the request's trace")]
+        public async Task Persist_should_be_a_span_Async()
+        {
+            var spans = new ConcurrentQueue<Activity>();
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = s => s.Name == AuditTracing.SourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = spans.Enqueue,
+            };
+            ActivitySource.AddActivityListener(listener);
+            using var activity = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
+
+            await InvokeMiddlewareAsync(timeRepository: null);
+
+            spans.Should().ContainSingle(s => s.OperationName == "audit.persist")
+                .Which.TraceId.Should().Be(activity.TraceId);
         }
 
         /// <summary>A request whose handler asks for time logging, as <c>[TimeLogging]</c> does.</summary>
