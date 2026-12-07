@@ -212,7 +212,7 @@ if (settings.ReadApi.Enabled && PortOf(builder.Configuration["Kestrel:Endpoints:
 if (settings.ReadApi.Enabled && !settings.ReadApi.AllowAnonymous && settings.ReadApi.RequiredRoles.Length == 0)
 {
     // Required from 11.0 (Juice.Audit #48).
-    logger.LogWarning("The read API serves audit records to any signed-in caller: set Collector:ReadApi:RequiredRoles to require a role.");
+    logger.LogWarning("The read API serves every tenant's audit records to any signed-in caller: set Collector:ReadApi:RequiredRoles to require a role.");
 }
 if (settings.Grpc.ApiKeys.Length == 0)
 {
