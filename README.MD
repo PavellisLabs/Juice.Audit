@@ -227,10 +227,10 @@ app.MapJuiceAudit("/api/audit");
 `ConfigureAuditGrpcClient()` and `ConfigureAuditDefault()` keep working without `AddAuditPipeline`. They now queue the
 access records too, and the data changes stay best effort until the app adds `AddAuditOutbox<TContext>()`.
 
-In-process (`ConfigureAuditDefault()`, or `Audit:Mode` `InProcess`), every record gets the collector's processing
-before it is stored (`Audit:Collector` options below): headers redacted, sensitive fields masked, nested JSON keys
-included, and long bodies cut. That is the second line behind `UseAudit()`'s masking, for headers the app adds with
-`StoreRequestHeaders(...)` and data it records itself.
+In-process (`ConfigureAuditDefault()`, or `Audit:Mode` `InProcess`), the headers in `Audit:Collector:RedactHeaders`
+are redacted before a record is stored, as a collector does, so a header added with `StoreRequestHeaders(...)`, such as
+`Authorization`, isn't kept. Fields aren't masked a second time: `UseAudit()` masks every field it records, with the
+app's own `UnmaskFields(...)` exemptions. Request data an app records itself (`Request.SetData`) is stored as given.
 
 ### Options
 
