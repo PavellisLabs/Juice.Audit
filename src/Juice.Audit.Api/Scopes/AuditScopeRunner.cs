@@ -24,8 +24,7 @@ namespace Juice.Audit.Api.Scopes
         /// A 500 from an exception: the record keeps its type, never its message, which can carry input or secrets (W-62); logs and traces
         /// keep the full error.
         /// </summary>
-        public static AuditScopeOutcome ServerError(Exception error, string? prefix = null)
-            => new(500, prefix + error.GetType(), error);
+        public static AuditScopeOutcome ServerError(Exception error) => new(500, error.GetType().ToString(), error);
 
         public static AuditScopeOutcome Ok => new(200);
     }
