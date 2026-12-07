@@ -63,8 +63,6 @@ namespace Juice.Audit.AspNetCore.Middleware
             var logger = context.RequestServices.GetRequiredService<ILogger<AuditMiddleware>>();
 
             var clock = Stopwatch.StartNew();
-            using var tracker = AuditRecorder.TimeStoreTracker(context.RequestServices);
-            // The request's span, captured before the tracker's scopes become the current activity.
             var activity = Activity.Current;
             try
             {
@@ -96,12 +94,8 @@ namespace Juice.Audit.AspNetCore.Middleware
             bool isMeasureRequested = false;
             try
             {
-                using (tracker?.BeginScope("Invoke"))
-                {
-                    await _next(context);
-                }
+                await _next(context);
                 var elapsed = clock.Elapsed;
-
 
                 var status = context.RequestAborted.IsCancellationRequested
                     ? _filter.RequestAbortedStatusCode
@@ -165,8 +159,7 @@ namespace Juice.Audit.AspNetCore.Middleware
 
                 if (isTimeExceeded || isMeasureRequested)
                 {
-                    await AuditRecorder.SaveTimeAsync(context.RequestServices, auditContextAccessor.AuditContext, tracker,
-                        activity, GetTraceId(context), logger);
+                    AuditRecorder.MarkTimeLogged(activity);
                 }
             }
 

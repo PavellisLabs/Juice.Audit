@@ -18,6 +18,5 @@
 
     <ItemGroup>
         <PackageReference Include="Grpc.AspNetCore.Server" Version="$(GrpcVersion)" />
-        <PackageReference Include="Juice.Measurement.Stores" Version="$(JuiceMeasurement)" />
     </ItemGroup>
 </Project>

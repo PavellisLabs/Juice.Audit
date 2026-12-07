@@ -2,7 +2,6 @@
 using FluentAssertions;
 using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Audit.Domain.DataAuditAggregate;
-using Juice.Measurement.Stores;
 using Juice.XUnit;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -37,17 +36,12 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 #pragma warning disable CS8602 // Dereference of a possibly null reference.
             var accessLog = await accessLogRepo.FindAsync(l => l.Request.TraceId == traceId!);
 #pragma warning restore CS8602 // Dereference of a possibly null reference.
             accessLog.Should().NotBeNull();
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().BeNull();
-
         }
 
         [IgnoreOnCIFact(DisplayName = "Should request log for route")]
@@ -68,7 +62,6 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 #pragma warning disable CS8602 // Dereference of a possibly null reference.
@@ -81,10 +74,6 @@ namespace Juice.Audit.Tests
             var data = JsonConvert.DeserializeObject<Dictionary<string, string>>(accessLog.Request!.Data!)??new();
             data.Should().ContainKey("id");
             data["id"].Should().Be(id.ToString());
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().BeNull();
-
         }
 
         [IgnoreOnCIFact(DisplayName = "Attribute default args")]
@@ -101,17 +90,12 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 #pragma warning disable CS8602 // Dereference of a possibly null reference.
             var accessLog = await accessLogRepo.FindAsync(l => l.Request.TraceId == traceId!);
 #pragma warning restore CS8602 // Dereference of a possibly null reference.
             accessLog.Should().NotBeNull();
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().NotBeNull();
-
         }
 
         [IgnoreOnCIFact(DisplayName = "AccessLogging 404 should")]
@@ -120,7 +104,6 @@ namespace Juice.Audit.Tests
             var client = factory.CreateClient();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
             var shouldNotFound = await client.GetAsync("/test/ShouldNotFound");
@@ -140,7 +123,6 @@ namespace Juice.Audit.Tests
             var client = factory.CreateClient();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
             var shouldFound = await client.GetAsync("/test/ShouldFound");
@@ -165,7 +147,6 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 #pragma warning disable CS8602 // Dereference of a possibly null reference.
@@ -173,10 +154,6 @@ namespace Juice.Audit.Tests
 #pragma warning restore CS8602 // Dereference of a possibly null reference.
             accessLog.Should().NotBeNull();
             accessLog!.Response!.ElapsedMs.Should().BeGreaterThan(1000);
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().NotBeNull();
-            output.WriteLine(time!.Summary);
         }
 
         [IgnoreOnCIFact(DisplayName = "TimeLogging 1000 should not")]
@@ -190,16 +167,12 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 #pragma warning disable CS8602 // Dereference of a possibly null reference.
             var accessLog = await accessLogRepo.FindAsync(l => l.Request.TraceId == traceId);
 #pragma warning restore CS8602 // Dereference of a possibly null reference.
             accessLog.Should().BeNull();
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().BeNull();
         }
 
         [IgnoreOnCIFact(DisplayName = "Should time exceeded")]
@@ -215,7 +188,6 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
 
 
@@ -224,10 +196,6 @@ namespace Juice.Audit.Tests
 #pragma warning restore CS8602 // Dereference of a possibly null reference.
             accessLog.Should().NotBeNull();
             accessLog!.Response!.ElapsedMs.Should().BeGreaterThan(2000);
-
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().NotBeNull();
-            output.WriteLine(time!.Summary);
         }
 
         [IgnoreOnCIFact(DisplayName = "Should request audit")]
@@ -244,7 +212,6 @@ namespace Juice.Audit.Tests
             traceId.Should().NotBeNullOrEmpty();
 
             using var scope = factory.Services.CreateScope();
-            var timeRepo = scope.ServiceProvider.GetRequiredService<ITimeRepository>();
             var accessLogRepo = scope.ServiceProvider.GetRequiredService<IAccessLogRepository>();
             var dataAuditRepo = scope.ServiceProvider.GetRequiredService<IDataAuditRepository>();
 
@@ -255,8 +222,6 @@ namespace Juice.Audit.Tests
             accessLog.Should().NotBeNull();
             accessLog!.Response!.ElapsedMs.Should().BeLessThan(1000);
 
-            var time = await timeRepo.GetTimeSummaryAsync(traceId!);
-            time.Should().BeNull();
 
             var auditEntries = await dataAuditRepo.UnitOfWork.Query()
                 .Where(a => a.TraceId == traceId).ToListAsync();

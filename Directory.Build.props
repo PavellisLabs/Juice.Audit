@@ -30,7 +30,6 @@
     <TestSdk>17.13.*</TestSdk>
     <JuiceRefSuffix Condition="'$(JuiceRefSuffix)' == '' And '$(CI)' == ''">-alpha.*</JuiceRefSuffix>
     <JuiceVersion>10.17.*$(JuiceRefSuffix)</JuiceVersion>
-    <JuiceMeasurement>10.1.*$(JuiceRefSuffix)</JuiceMeasurement>
     <!-- Juice.Audit.Messaging only: IIntegrationEventPipelineBehavior is new in Juice.Messaging 10.9. -->
     <JuiceMessagingVersion>10.17.*$(JuiceRefSuffix)</JuiceMessagingVersion>
   </PropertyGroup>

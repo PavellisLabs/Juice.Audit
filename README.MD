@@ -388,9 +388,8 @@ Juice.Audit's own spans (a mediator request's or message's scope, and `audit.per
 builder.Services.AddOpenTelemetry().WithTracing(t => t.AddSource(AuditTracing.SourceName));
 ```
 
-**Obsolete:** a Juice.Measurement time store (`ITimeRepository`, e.g. `AddMeasurementEFStores`) still gets the
-records under the request's trace id, with the `ScopeId` as the root scope id, until the next major removes it (#55).
-Without a store nothing is measured and no timing table is logged.
+Juice.Audit no longer uses Juice.Measurement (#55): a registered time store (`ITimeRepository`) gets no records from it,
+and `Juice.Audit.Api` no longer brings the `Juice.Measurement.Stores` package. Read the timings from the trace instead.
 
 ## Reading the records: API and pages
 
