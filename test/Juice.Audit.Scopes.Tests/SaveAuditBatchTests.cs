@@ -153,8 +153,8 @@ namespace Juice.Audit.Scopes.Tests
             var handler = new SaveAuditInfoCommandHandler(null!, null!, store, new FakeClassifier());
             var access = Access();
 
-            (await handler.Handle(new SaveAuditInfoCommand(access, Data()), default)).Succeeded.Should().BeTrue();
-            (await handler.Handle(new SaveAuditInfoCommand(access), default)).Succeeded.Should().BeTrue();
+            (await handler.Handle(new SaveAuditInfoCommand(access, Data()), TestContext.Current.CancellationToken)).Succeeded.Should().BeTrue();
+            (await handler.Handle(new SaveAuditInfoCommand(access), TestContext.Current.CancellationToken)).Succeeded.Should().BeTrue();
 
             store.AccessLogs.Should().ContainSingle();
         }

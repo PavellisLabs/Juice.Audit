@@ -57,7 +57,7 @@ namespace Juice.Audit.Scopes.Tests
             orders.Should().HaveCount(Runs, "half the runs committed two orders each");
             var audited = store.DataAudits.Select(d => JObject.Parse(d.Kvps)["Id"]!.Value<string>()).ToList();
             audited.Should().OnlyHaveUniqueItems();
-            audited.Select(Guid.Parse).Should().BeEquivalentTo(orders);
+            audited.Select(id => Guid.Parse(id!)).Should().BeEquivalentTo(orders);
         }
     }
 }

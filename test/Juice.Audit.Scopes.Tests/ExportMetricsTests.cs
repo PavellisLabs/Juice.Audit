@@ -90,9 +90,9 @@ namespace Juice.Audit.Scopes.Tests
             meter.Observe("juice.audit.export.queue.capacity").Should().Be(3);
 
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => meter.Sum(Records, ("outcome", "exported")) == 3);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             exporter.Calls.Should().Be(2, "the first call failed and the batch was retried once");
             meter.Sum("juice.audit.export.retries").Should().Be(1);
@@ -163,10 +163,10 @@ namespace Juice.Audit.Scopes.Tests
                 await PersistAsync(provider, Access());
             }
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => exporter.Calls > 0);
 
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             logs.Warnings.Should().ContainSingle().Which.Message.Should()
                 .StartWith("Dropped 3 audit records").And.EndWith("(queue_full: 1, shutdown: 2).");
@@ -182,7 +182,7 @@ namespace Juice.Audit.Scopes.Tests
             using (var scope = provider.CreateScope())
             {
                 await scope.ServiceProvider.GetRequiredService<IAuditService>()
-                    .PersistAuditInformationAsync(Access(), new[] { Data(), Data() }, default);
+                    .PersistAuditInformationAsync(Access(), new[] { Data(), Data() }, TestContext.Current.CancellationToken);
             }
 
             meter.Sum(Records, ("kind", "access"), ("outcome", "dropped"), ("reason", "queue_full")).Should().Be(1);
@@ -196,8 +196,8 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(new ScriptedExporter(), _ => { });
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = Worker(provider);
-            await worker.StartAsync(default);
-            await worker.StopAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             await PersistAsync(provider, Access());
 
@@ -213,11 +213,11 @@ namespace Juice.Audit.Scopes.Tests
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             await PersistAsync(provider, Access());
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => exporter.Calls > 0);
 
-            var stop = worker.StopAsync(default);
-            (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(stop,
+            var stop = worker.StopAsync(TestContext.Current.CancellationToken);
+            (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken))).Should().BeSameAs(stop,
                 "the flush gives up when its time runs out");
             await stop;
 
@@ -239,7 +239,7 @@ namespace Juice.Audit.Scopes.Tests
             {
                 using var scope = provider.CreateScope();
                 await scope.ServiceProvider.GetRequiredService<IRequestHandler<SaveAuditBatchCommand, AuditBatchResult>>()
-                    .Handle(new SaveAuditBatchCommand(new[] { item }), default);
+                    .Handle(new SaveAuditBatchCommand(new[] { item }), TestContext.Current.CancellationToken);
             }
 
             meter.Sum(Collected, ("kind", "access"), ("outcome", "received")).Should().Be(2);

@@ -72,7 +72,7 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(exporter);
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             await PersistAsync(provider, new AccessLog("action", "user"), Data(), Data());
 
@@ -80,9 +80,9 @@ namespace Juice.Audit.Scopes.Tests
             while (meter.Sum("juice.audit.export.records", ("outcome", "exported")) < 1)
             {
                 watch.ElapsedMilliseconds.Should().BeLessThan(5000);
-                await Task.Delay(10);
+                await Task.Delay(10, TestContext.Current.CancellationToken);
             }
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
             meter.Sum("juice.audit.export.records", ("outcome", "dropped"), ("reason", "rejected")).Should().Be(2);
             exporter.Calls.Should().Be(1, "a refusal is not retried");
         }
@@ -94,14 +94,14 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(exporter);
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             await PersistAsync(provider, new AccessLog("action", "user"), Data());
 
             // The access record and the data change carried with it, each counted under its kind.
             await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("outcome", "dropped"),
                 ("reason", "unconfirmed")) == 2);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
             meter.Sum("juice.audit.export.records", ("kind", "access"), ("outcome", "dropped"), ("reason", "unconfirmed"))
                 .Should().Be(1);
             meter.Sum("juice.audit.export.records", ("kind", "data"), ("outcome", "dropped"), ("reason", "unconfirmed"))
@@ -126,10 +126,10 @@ namespace Juice.Audit.Scopes.Tests
                 await PersistAsync(provider, new AccessLog("action", "user"));
             }
             var worker = provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("outcome", "exported")) == 5);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
             meter.Sum("juice.audit.export.records", ("outcome", "dropped")).Should().Be(0,
                 "5 attempts for one retry allowed, each storing a record");
             exporter.Calls.Should().Be(5);
@@ -149,13 +149,13 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = services.BuildServiceProvider();
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = provider.GetServices<IHostedService>().OfType<AuditExportWorker>().Single();
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             await PersistAsync(provider, new AccessLog("action", "user"), Data());
 
             await EventuallyAsync(() => meter.Sum("juice.audit.export.records", ("kind", "access"), ("outcome", "exported")) == 1
                 || meter.Sum("juice.audit.export.records", ("outcome", "dropped")) > 0);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
             meter.Sum("juice.audit.export.records", ("outcome", "dropped")).Should().Be(0);
             ContextReadingBehavior<SaveAuditBatchCommand, AuditBatchResult>.Sources.Should()
                 .Contain(InProcessAuditExporter.ContextSource);
