@@ -77,6 +77,11 @@ namespace Juice.Audit.Collector.Host
                 yield return "Collector:ReadApi:RequiredScopes is set but Collector:ReadApi:AllowAnonymous is true, which "
                     + "lets everyone in: turn AllowAnonymous off, or clear RequiredScopes.";
             }
+            if (ReadApi.Enabled && ReadApi.AllowAnonymous && (ReadApi.RequiredRoles.Length > 0 || ReadApi.AllTenantsRoles.Length > 0))
+            {
+                yield return "Collector:ReadApi:RequiredRoles or AllTenantsRoles is set but Collector:ReadApi:AllowAnonymous is true, "
+                    + "which lets everyone in: turn AllowAnonymous off, or clear the roles.";
+            }
             if (ReadApi.Enabled && !ReadApi.AllowAnonymous)
             {
                 if (string.IsNullOrWhiteSpace(ReadApi.Jwt.Authority))
