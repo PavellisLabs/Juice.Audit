@@ -5,8 +5,6 @@ using Grpc.Core;
 using Juice.Audit.Api.Extensions;
 using Juice.Audit.Api.Scopes;
 using Juice.Audit.Domain.AccessLogAggregate;
-using Juice.Measurement;
-using Juice.Measurement.Internal;
 using Juice.MultiTenant;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
@@ -64,13 +62,13 @@ namespace Juice.Audit.AspNetCore.Middleware
             using var auditContextAccessor = context.RequestServices.GetRequiredService<IAuditContextAccessor>();
             var logger = context.RequestServices.GetRequiredService<ILogger<AuditMiddleware>>();
 
-            using var tracker = context.RequestServices.GetService<ITimeTracker>() ?? new TimeTracker();
+            var clock = Stopwatch.StartNew();
+            using var tracker = AuditRecorder.TimeStoreTracker(context.RequestServices);
             // The request's span, captured before the tracker's scopes become the current activity.
             var activity = Activity.Current;
             try
             {
                 InitAuditContext(auditContextAccessor, context, original);
-                tracker.Checkpoint("InitAuditContext");
                 if(logger.IsEnabled(LogLevel.Debug))
                 {
                     logger.LogDebug("Version: {0}, TraceId: {1}", auditContextAccessor.AuditContext.Version, GetTraceId(context));
@@ -83,7 +81,7 @@ namespace Juice.Audit.AspNetCore.Middleware
 
             try
             {
-                PreRequestCollectInfo(auditContextAccessor, tracker, context, activity, original);
+                PreRequestCollectInfo(auditContextAccessor, context, activity, original);
             }
             catch (Exception ex)
             {
@@ -98,18 +96,19 @@ namespace Juice.Audit.AspNetCore.Middleware
             bool isMeasureRequested = false;
             try
             {
-                using (tracker.BeginScope("Invoke"))
+                using (tracker?.BeginScope("Invoke"))
                 {
                     await _next(context);
                 }
+                var elapsed = clock.Elapsed;
 
 
                 var status = context.RequestAborted.IsCancellationRequested
                     ? _filter.RequestAbortedStatusCode
                     : context.Response.StatusCode;
 
-                isMeasureRequested = auditContextAccessor.AuditContext.IsRequestedForMeasureLog(tracker.ElapsedTime);
-                isTimeExceeded = _filter.ExecutionTimeThreshold.HasValue && tracker.ElapsedTime.TotalMilliseconds > _filter.ExecutionTimeThreshold;
+                isMeasureRequested = auditContextAccessor.AuditContext.IsRequestedForMeasureLog(elapsed);
+                isTimeExceeded = _filter.ExecutionTimeThreshold.HasValue && elapsed.TotalMilliseconds > _filter.ExecutionTimeThreshold;
 
                 var isRequested = auditContextAccessor.AuditContext.IsRequestedForAccessLog(status);
                 var rule = string.Empty;
@@ -137,7 +136,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                     isMeasureRequested, isTimeExceeded);
                 try
                 {
-                    PostRequestColllectInfo(auditContextAccessor, context, tracker, original, action, routeValues, original.Error);
+                    PostRequestColllectInfo(auditContextAccessor, context, elapsed, original, action, routeValues, original.Error);
                 }
                 catch (Exception ex)
                 {
@@ -149,7 +148,7 @@ namespace Juice.Audit.AspNetCore.Middleware
                 isMatch = true;
                 try
                 {
-                    PostRequestColllectInfo(auditContextAccessor, context, tracker, original, action, routeValues, ex);
+                    PostRequestColllectInfo(auditContextAccessor, context, clock.Elapsed, original, action, routeValues, ex);
                 }
                 catch (Exception ex1)
                 {
@@ -161,7 +160,7 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 if (isMatch)
                 {
-                    await AuditRecorder.PersistAsync(context.RequestServices, auditContextAccessor.AuditContext, tracker, logger);
+                    await AuditRecorder.PersistAsync(context.RequestServices, auditContextAccessor.AuditContext, logger);
                 }
 
                 if (isTimeExceeded || isMeasureRequested)
@@ -228,14 +227,10 @@ namespace Juice.Audit.AspNetCore.Middleware
             => auditContextAccessor.AuditContext.SetServerInfo(AuditRecorder.CreateServerInfo(_appName));
 
         private void PreRequestCollectInfo(IAuditContextAccessor auditContextAccessor,
-            ITimeTracker tracker,
             HttpContext context, Activity? activity, Original original)
         {
-            using var _ = tracker.BeginScope("PreRequestCollectInfo");
             CollectRequestInfo(auditContextAccessor, context, activity, original);
-            tracker.Checkpoint("CollectRequestInfo");
             CollectServerInfo(auditContextAccessor);
-            tracker.Checkpoint("CollectServerInfo");
         }
 
         private static string DefaultAction(PathString path)
@@ -316,20 +311,17 @@ namespace Juice.Audit.AspNetCore.Middleware
                 : requestSegment.Contains(l.Content, StringComparison.OrdinalIgnoreCase));
 
         private void PostRequestColllectInfo(IAuditContextAccessor auditContextAccessor,
-            HttpContext context, ITimeTracker tracker, Original original, string? action,
+            HttpContext context, TimeSpan elapsed, Original original, string? action,
             IDictionary<string, string>? routeValues, Exception? ex = default)
         {
-            using var _ = tracker.BeginScope("PostRequestColllectInfo");
             if (auditContextAccessor.AuditContext.AccessRecord.User == null)
             {
                 auditContextAccessor.AuditContext.SetUser(GetUser(context));
-                tracker.Checkpoint("SetUser");
             }
             // The tenant may be resolved after UseAudit() (e.g. by a route strategy), so retry here
             if (auditContextAccessor.AuditContext.TenantId == null)
             {
                 auditContextAccessor.AuditContext.SetTenant(GetTenantId(context));
-                tracker.Checkpoint("SetTenant");
             }
             // An exception leaving the pipeline has not set a status yet: the exception handler outside
             // UseAudit() (or the server) answers 500 once it unwinds, so record that rather than the 200 default.
@@ -368,11 +360,9 @@ namespace Juice.Audit.AspNetCore.Middleware
                     }
                 }
                 auditContextAccessor.AuditContext.AccessRecord.Request?.SetData(dict);
-                tracker.Checkpoint("SetFormData");
 
             }
             catch { /* ignore */
-                tracker.Checkpoint("SetFormDataFailure");
             }
 
             if (!string.IsNullOrEmpty(action))
@@ -405,14 +395,12 @@ namespace Juice.Audit.AspNetCore.Middleware
                     JsonConvert.SerializeObject(context.Response.Headers
                         .Where(h => _filter.IsResHeaderMatch(h.Key))
                         .ToDictionary(x => x.Key, x => x.Value)),
-                        (long)tracker.ElapsedTime.TotalMilliseconds);
+                        (long)elapsed.TotalMilliseconds);
             });
-            tracker.Checkpoint("UpdateResponseInfo");
             if (context.Response.StatusCode == StatusCodes.Status401Unauthorized
                 || context.Response.StatusCode == StatusCodes.Status403Forbidden)
             {
                 auditContextAccessor.AuditContext.AccessRecord.Restricted();
-                tracker.Checkpoint("Restricted");
             }
         }
 

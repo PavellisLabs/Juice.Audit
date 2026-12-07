@@ -3,6 +3,7 @@ using System.Reflection;
 using Juice.Audit.AspNetCore.Middleware;
 using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Measurement;
+using Juice.Measurement.Internal;
 using Juice.Measurement.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -59,13 +60,12 @@ namespace Juice.Audit.Api.Scopes
             metadata["TimeExceeded"] = isTimeExceeded;
         }
 
-        /// <summary>Saves the access record and its data audits; never throws.</summary>
-        public static async Task PersistAsync(IServiceProvider services, AuditContext auditContext, ITimeTracker tracker,
-            ILogger logger)
+        /// <summary>Saves the access record and its data audits, in an <c>audit.persist</c> span of <see cref="AuditTracing.SourceName"/>; never throws.</summary>
+        public static async Task PersistAsync(IServiceProvider services, AuditContext auditContext, ILogger logger)
         {
+            using var span = AuditTracing.Source.StartActivity("audit.persist");
             try
             {
-                using var _ = tracker.BeginScope("SaveAuditData");
                 if (auditContext.UncommittedAuditEntryCount > 0)
                 {
                     auditContext.AccessRecord.Metadata["UncommittedChanges"] = auditContext.UncommittedAuditEntryCount;
@@ -80,7 +80,6 @@ namespace Juice.Audit.Api.Scopes
                     auditContext.AccessRecord.Metadata["BestEffortChanges"] = auditContext.BestEffortChangeCount;
                 }
                 var auditService = services.GetService<IAuditService>();
-                tracker.Checkpoint("GetAuditService");
 
                 if (auditService != null)
                 {
@@ -88,13 +87,13 @@ namespace Juice.Audit.Api.Scopes
                         auditContext.AuditEntries.ToArray(), default);
                     if (!rs.Succeeded)
                     {
+                        span?.SetStatus(ActivityStatusCode.Error, rs.Message);
                         logger.LogWarning("Error while saving audit information. {0}", rs.ToString());
                         if (logger.IsEnabled(LogLevel.Trace))
                         {
                             logger.LogTrace(rs.StackTrace);
                         }
                     }
-                    tracker.Checkpoint("Persist");
                 }
                 else if (logger.IsEnabled(LogLevel.Debug))
                 {
@@ -103,43 +102,37 @@ namespace Juice.Audit.Api.Scopes
             }
             catch (Exception ex)
             {
+                span?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 logger.LogWarning(ex, $"Error while saving audit information");
             }
         }
 
         /// <summary>
-        /// Saves the time tracker's records to the optional time store, or logs them without one; never throws.
+        /// A time tracker for the obsolete time store (#55): only when the app registered an <see cref="ITimeRepository"/>, else null.
+        /// The request's spans hold its timing instead (<see cref="AuditTracing.SourceName"/> and the host's own).
         /// </summary>
-        public static async Task SaveTimeAsync(IServiceProvider services, AuditContext auditContext, ITimeTracker tracker,
+        public static ITimeTracker? TimeStoreTracker(IServiceProvider services)
+            => services.GetService<ITimeRepository>() is null ? null : services.GetService<ITimeTracker>() ?? new TimeTracker();
+
+        /// <summary>
+        /// Time logging matched: tags the traced span, and with the obsolete time store (#55) saves the tracker's records to it; never throws.
+        /// </summary>
+        public static async Task SaveTimeAsync(IServiceProvider services, AuditContext auditContext, ITimeTracker? tracker,
             Activity? activity, string traceId, ILogger logger)
         {
             if (activity is { Recorded: true })
             {
                 activity.SetTag(AuditMiddleware.TimeLoggedTag, true);
             }
+            if (tracker is null)
+            {
+                return;
+            }
             try
             {
-                using var _ = tracker.BeginScope("SaveTrackData");
-                // The time store is an optional plugin: registered only by apps that keep the records.
-                var timeRepository = services.GetService<ITimeRepository>();
-                _.Dispose();
                 var actionName = auditContext.AccessRecord.Action;
-                if (timeRepository != null)
-                {
-                    await timeRepository.SaveTrackDataAsync(tracker, traceId,
-                        auditContext.Items.GetValueOrDefault("ScopeId") as string ?? actionName,
-                        actionName);
-                    if (logger.IsEnabled(LogLevel.Trace))
-                    {
-                        logger.LogTrace(tracker.ToString(true));
-                    }
-                }
-                else if (logger.IsEnabled(LogLevel.Information))
-                {
-                    // Without a store the log is where the timing goes.
-                    logger.LogInformation("Execution time of {Action}, trace {TraceId}:\n{TimeTable}",
-                        actionName, traceId, tracker.ToString(true));
-                }
+                await services.GetRequiredService<ITimeRepository>().SaveTrackDataAsync(tracker, traceId,
+                    auditContext.Items.GetValueOrDefault("ScopeId") as string ?? actionName, actionName);
             }
             catch (Exception ex)
             {

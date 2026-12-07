@@ -378,16 +378,19 @@ skip themselves when the stack isn't up.
 
 ## Time logging
 
-`[TimeLogging]` (optionally with a threshold in ms, and a `ScopeId`) and `AuditFilterOptions.ExecutionTimeThreshold`
-ask for a request's timing. The steps measured by the request's `ITimeTracker` (Juice.Measurement) go to:
+`[TimeLogging]` (optionally with a threshold in ms) and `AuditFilterOptions.ExecutionTimeThreshold` save the request's
+record, with its duration (`ElapsedMs`), and tag its span `juice.audit.time_logged=true`. The timing itself is the
+trace: find these requests in Pavellis Observability with the trace attribute filter `juice.audit.time_logged=true`.
+Juice.Audit's own spans (a mediator request's or message's scope, and `audit.persist` around each save) come from the
+`Juice.Audit` ActivitySource:
 
-- **a time store**, when the app registers one (`AddMeasurementEFStores` or the gRPC store): `TimeSummaries` and
-  `TimeRecords` under the request's trace id, with the `ScopeId` as the root scope id (the action name without one);
-- **the log**, at `Information`, when no store is registered: the tracker's timing table, with the action and trace id.
+```csharp
+builder.Services.AddOpenTelemetry().WithTracing(t => t.AddSource(AuditTracing.SourceName));
+```
 
-When an OpenTelemetry tracer records the request, its span also gets `juice.audit.time_logged=true`; find these
-requests in the Juice Observability Console with the trace attribute filter `juice.audit.time_logged=true`. In Juice
-releases after 10.8 the tracker's scopes are spans of the request as well.
+**Obsolete:** a Juice.Measurement time store (`ITimeRepository`, e.g. `AddMeasurementEFStores`) still gets the
+records under the request's trace id, with the `ScopeId` as the root scope id, until the next major removes it (#55).
+Without a store nothing is measured and no timing table is logged.
 
 ## Reading the records: API and pages
 

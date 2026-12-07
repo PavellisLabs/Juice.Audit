@@ -98,7 +98,7 @@ namespace Juice.Audit.Tests
             access.SetRequestInfo(new RequestInfo("GET", "/orders", null, "?productCode=A1",
                 """{"Authorization":["Bearer abc"],"X-Tenant-Key":["k"]}""", "https", null, "trace", "localhost"));
 
-            await processors.Single().ProcessAsync(new AuditRecordEnvelope(access), default);
+            await processors.Single().ProcessAsync(new AuditRecordEnvelope(access), TestContext.Current.CancellationToken);
 
             processors.Single().Should().BeOfType<HeaderRedactionProcessor>();
             access.Request!.Headers.Should().NotContain("Bearer abc").And.NotContain("\"k\"");
