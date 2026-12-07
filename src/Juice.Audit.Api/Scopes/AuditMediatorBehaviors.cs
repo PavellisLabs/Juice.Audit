@@ -114,10 +114,10 @@ namespace Juice.Audit.Api.Scopes
             return new AuditScopeRequest(name, method, name, services.GetService<ITenantAccessor>()?.Tenant?.Id);
         }
 
-        /// <summary>A failed <see cref="IOperationResult"/> is 400, or 500 when it carries an exception.</summary>
+        /// <summary>A failed <see cref="IOperationResult"/> is 400 with its message, or a server error when it carries an exception.</summary>
         public static AuditScopeOutcome Outcome<TResponse>(TResponse response)
             => response is IOperationResult { Succeeded: false } result
-                ? new AuditScopeOutcome(result.Exception != null ? 500 : 400, result.Message, result.Exception)
+                ? result.Exception is { } error ? AuditScopeOutcome.ServerError(error) : new AuditScopeOutcome(400, result.Message)
                 : AuditScopeOutcome.Ok;
     }
 }

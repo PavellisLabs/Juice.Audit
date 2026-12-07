@@ -61,7 +61,7 @@ namespace Juice.Audit.Scopes.Tests
             log.Request.Query.Should().Be("?x=1");
             log.Action.Should().Be("boom");
             log.Response!.Status.Should().Be(500);
-            log.Response.Msg.Should().Be(order == Order.Outside ? null : "boom");
+            log.Response.Msg.Should().Be(order == Order.Outside ? null : "System.InvalidOperationException");
             ReExecutedAs(log).Should().Be(order == Order.ErrorPageOnly ? "/error" : null);
         }
 
@@ -174,7 +174,7 @@ namespace Juice.Audit.Scopes.Tests
             var log = run.Records.Should().ContainSingle().Subject.AccessLog;
             log.Request!.Path.Should().Be("/boom/***");
             log.Request.Query.Should().Be("?code=***");
-            log.Response!.Msg.Should().Be("boom");
+            log.Response!.Msg.Should().Be("System.InvalidOperationException");
             JsonConvert.SerializeObject(log).Should().NotContain("abc123");
         }
 
@@ -245,7 +245,7 @@ namespace Juice.Audit.Scopes.Tests
             var log = run.Records.Should().ContainSingle().Subject.AccessLog;
             log.Request!.Path.Should().Be("/boom/***");
             log.Request.Query.Should().Be("?x=1");
-            log.Response!.Msg.Should().Be("boom");
+            log.Response!.Msg.Should().Be("System.InvalidOperationException");
             ReExecutedAs(log).Should().Be("/error/404");
         }
 

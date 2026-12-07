@@ -77,7 +77,8 @@ namespace Juice.Audit.Scopes.Tests
             result.Should().Be(EventDispatchResult.Failure);
             var saved = provider.Records().Should().ContainSingle().Subject;
             saved.AccessLog.Response!.Status.Should().Be(500);
-            saved.AccessLog.Response.Msg.Should().Contain("payment refused");
+            // The exception's type, never its message (W-62); the stack trace still names the handler.
+            saved.AccessLog.Response.Msg.Should().Be("Handlers Failure: System.InvalidOperationException");
             saved.AccessLog.Response.Err.Should().Contain(nameof(ChangingThenFailingHandler));
             saved.DataAudits.Should().ContainSingle();
         }

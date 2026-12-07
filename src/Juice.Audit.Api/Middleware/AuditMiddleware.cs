@@ -389,8 +389,12 @@ namespace Juice.Audit.AspNetCore.Middleware
             {
                 if (ex != null)
                 {
-                    responseInfo.TrySetMessage(ex.Message);
-                    responseInfo.TrySetError(ex.StackTrace ?? ex.ToString());
+                    // The type, never the message: it can carry input or secrets (W-62). Logs and traces keep the full error.
+                    responseInfo.TrySetMessage(ex.GetType().ToString());
+                    if (ex.StackTrace is { } trace)
+                    {
+                        responseInfo.TrySetError(trace);
+                    }
                 }
                 else if (context.RequestAborted.IsCancellationRequested)
                 {

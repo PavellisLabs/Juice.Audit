@@ -88,7 +88,8 @@ namespace Juice.Audit.Scopes.Tests
             await send.Should().ThrowAsync<InvalidOperationException>().WithMessage("order is locked");
             var saved = provider.Records().Should().ContainSingle().Subject;
             saved.AccessLog.Response!.Status.Should().Be(500);
-            saved.AccessLog.Response.Msg.Should().Be("order is locked");
+            saved.AccessLog.Response.Msg.Should().Be("System.InvalidOperationException");
+            saved.AccessLog.Response.Err.Should().NotContain("order is locked");
             saved.DataAudits.Should().ContainSingle();
         }
 
@@ -137,6 +138,34 @@ namespace Juice.Audit.Scopes.Tests
             await mediator.Send(new Ping());
 
             provider.Records().Should().ContainSingle().Which.AccessLog.Request!.Path.Should().Be(nameof(Ping));
+        }
+
+        [Theory(DisplayName = "A failed result keeps its message as a 400, and only the exception's type as a 500 (W-62)")]
+        [InlineData(false, 400, "out of stock")]
+        [InlineData(true, 500, "System.InvalidOperationException")]
+        public async Task Failed_result_keeps_the_message_unless_it_is_a_server_error_Async(bool withException, int status, string msg)
+        {
+            using var provider = Build(mediatorAudit: true, configure: o => o.Filter = new AuditFilterOptions(),
+                extra: services => services.AddScoped<IRequestHandler<Reject, IOperationResult>, RejectHandler>());
+            using var scope = provider.CreateScope();
+
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new Reject(withException));
+
+            var response = provider.Records().Should().ContainSingle().Which.AccessLog.Response!;
+            response.Status.Should().Be(status);
+            response.Msg.Should().Be(msg);
+            // An exception that was never thrown has no stack trace; its text (message included) isn't stored instead.
+            response.Err.Should().BeNull();
+        }
+
+        public sealed record Reject(bool WithException) : MessageBase, IRequest<IOperationResult>;
+
+        private sealed class RejectHandler : IRequestHandler<Reject, IOperationResult>
+        {
+            public ValueTask<IOperationResult> Handle(Reject request, CancellationToken cancellationToken)
+                => ValueTask.FromResult(request.WithException
+                    ? OperationResult.Failed(new InvalidOperationException("card 4111 1111 1111 1111 declined"))
+                    : OperationResult.Failed("out of stock"));
         }
 
         public sealed record Ping : MessageBase, IRequest;

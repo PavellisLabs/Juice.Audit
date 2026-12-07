@@ -52,7 +52,7 @@ namespace Juice.Audit.Messaging
                 return AuditScopeOutcome.Ok;
             }
             var error = context.HandlerErrors.FirstOrDefault();
-            return new AuditScopeOutcome(500, $"Handlers {result}" + (error != null ? ": " + error.Message : ""), error);
+            return error != null ? AuditScopeOutcome.ServerError(error, $"Handlers {result}: ") : new AuditScopeOutcome(500, $"Handlers {result}");
         }
     }
 }
