@@ -126,14 +126,18 @@ namespace Juice.Audit.Scopes.Tests
             using var spans = new SpanRecorder();
             using var provider = Build(new ScriptedExporter());
 
+            ActivitySpanId requestSpan;
+            ActivityTraceId requestTrace;
             using (var request = Test.StartActivity("request"))
             {
                 request.Should().NotBeNull();
+                (requestSpan, requestTrace) = (request!.SpanId, request.TraceId);
                 await RunScopeAsync(provider);
             }
 
-            spans.Stopped.Should().ContainSingle(s => s.Source.Name == AuditTracing.SourceName && s.OperationName == "work")
-                .Which.ParentId.Should().NotBeNull("the scope span is a child of the request's");
+            spans.Stopped.Where(s => s.TraceId == requestTrace)
+                .Should().ContainSingle(s => s.Source.Name == AuditTracing.SourceName && s.OperationName == "work")
+                .Which.ParentSpanId.Should().Be(requestSpan, "the scope span is a child of the request's");
         }
 
         private static async Task RunScopeAsync(IServiceProvider provider, Func<ValueTask<bool>>? work = null)

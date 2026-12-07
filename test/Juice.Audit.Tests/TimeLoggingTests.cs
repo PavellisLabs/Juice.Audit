@@ -78,8 +78,9 @@ namespace Juice.Audit.Tests
 
             await InvokeMiddlewareAsync(timeRepository: null);
 
-            spans.Should().ContainSingle(s => s.OperationName == "audit.persist")
-                .Which.TraceId.Should().Be(activity.TraceId);
+            // The listener is process-wide: keep only this request's trace, not spans of tests running in parallel.
+            spans.Where(s => s.TraceId == activity.TraceId).Should().ContainSingle(s => s.OperationName == "audit.persist")
+                .Which.ParentSpanId.Should().Be(activity.SpanId);
         }
 
         /// <summary>A request whose handler asks for time logging, as <c>[TimeLogging]</c> does.</summary>
