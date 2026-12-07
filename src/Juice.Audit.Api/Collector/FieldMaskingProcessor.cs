@@ -7,9 +7,9 @@ using Newtonsoft.Json;
 namespace Juice.Audit.Collector
 {
     /// <summary>
-    /// Masks, in an access record's request, the sensitive keys of a JSON object body (to depth 8), the query parameters
-    /// and the query of a <c>Referer</c> header (<see cref="AuditCollectorOptions.MaskFields"/>), as <c>UseAudit()</c>
-    /// does since 10.7.2, for records from older apps. A body that is not a JSON object is left as it is. Runs before
+    /// Masks, in an access record's request, the sensitive keys of a JSON object or array body at any depth, the query
+    /// parameters and the query of a <c>Referer</c> header (<see cref="AuditCollectorOptions.MaskFields"/>), as
+    /// <c>UseAudit()</c> does since 10.7.2, for records from older apps. Any other body, or invalid JSON, is left as it is. Runs before
     /// <see cref="TruncationProcessor"/>, which could cut a secret in two.
     /// </summary>
     public sealed class FieldMaskingProcessor : IAuditRecordProcessor
@@ -23,9 +23,6 @@ namespace Juice.Audit.Collector
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
         private static readonly Regex StringValue = new(@"""((?:[^""\\]|\\.)*)(""|\\?$)",RegexOptions.CultureInvariant);
-
-        /// <summary>Keys nested deeper than this (the body's own keys are depth 1) are copied unchanged.</summary>
-        private const int MaxKeyDepth = 8;
 
         private readonly SensitiveFields? _fields;
 
@@ -69,8 +66,8 @@ namespace Juice.Audit.Collector
             => query[0] == '?' ? fields.MaskQuery(query) : fields.MaskQuery("?" + query).Substring(1);
 
         /// <summary>
-        /// Rewrites a JSON object as it is read, so nothing is built in memory but the result. A body that is invalid or
-        /// no object is returned unchanged.
+        /// Rewrites a JSON object or array as it is read, so nothing is built in memory but the result. A body that is
+        /// invalid, or another JSON value, is returned unchanged.
         /// </summary>
         private static string? MaskData(string? data, SensitiveFields fields)
         {
@@ -81,15 +78,15 @@ namespace Juice.Audit.Collector
             try
             {
                 using var reader = new JsonTextReader(new StringReader(data)) { DateParseHandling = DateParseHandling.None, MaxDepth = null };
-                if (!reader.Read() || reader.TokenType != JsonToken.StartObject)
+                if (!reader.Read() || reader.TokenType is not (JsonToken.StartObject or JsonToken.StartArray))
                 {
                     return data;
                 }
                 var result = new StringBuilder(data.Length);
                 using var writer = new JsonTextWriter(new StringWriter(result));
-                var changed = MaskValue(reader, writer, fields);
+                var changed = MaskTokens(reader, writer, fields);
                 writer.Flush();
-                // Anything after the object makes the body invalid: Read() throws.
+                // Anything after the body's value makes the body invalid: Read() throws.
                 return !reader.Read() && changed ? result.ToString() : data;
             }
             catch (JsonException)
@@ -99,26 +96,24 @@ namespace Juice.Audit.Collector
         }
 
         /// <summary>
-        /// Copies the value the reader is on, masking the sensitive keys and the URLs in string values inside it.
-        /// Containers deeper than <see cref="MaxKeyDepth"/> are copied as they are, which bounds the recursion.
+        /// Copies the container the reader is on, token by token, masking the sensitive keys at any depth and the URLs in
+        /// string values. A loop, not recursion: no nesting can exhaust the stack or be skipped.
         /// </summary>
-        private static bool MaskValue(JsonReader reader, JsonWriter writer, SensitiveFields fields)
+        private static bool MaskTokens(JsonReader reader, JsonWriter writer, SensitiveFields fields)
         {
             var changed = false;
-            switch (reader.TokenType)
+            do
             {
-                case JsonToken.StartObject when reader.Depth < MaxKeyDepth:
-                    writer.WriteStartObject();
-                    while (reader.Read() && reader.TokenType == JsonToken.PropertyName)
-                    {
+                switch (reader.TokenType)
+                {
+                    case JsonToken.PropertyName:
                         var name = (string)reader.Value!;
                         writer.WritePropertyName(name);
-                        reader.Read();
                         if (!fields.IsSensitive(name))
                         {
-                            changed |= MaskValue(reader, writer, fields);
-                            continue;
+                            break;
                         }
+                        reader.Read();
                         // Keeps the shape UseAudit() writes: ["***"] for form fields, "***" for route values.
                         var isArray = reader.TokenType == JsonToken.StartArray;
                         changed |= !IsMask(reader);
@@ -132,31 +127,24 @@ namespace Juice.Audit.Collector
                         {
                             writer.WriteEndArray();
                         }
-                    }
-                    // A comment, say, ends the loop early: not a body to rewrite.
-                    if (reader.TokenType != JsonToken.EndObject)
-                    {
-                        throw new JsonReaderException("Unexpected token " + reader.TokenType);
-                    }
-                    writer.WriteEndObject();
+                        break;
+                    case JsonToken.String:
+                        var text = (string)reader.Value!;
+                        var masked = fields.MaskNested(text);
+                        writer.WriteValue(masked);
+                        changed |= masked != text;
+                        break;
+                    default:
+                        writer.WriteToken(reader, false);
+                        break;
+                }
+                if (reader.Depth == 0 && reader.TokenType is JsonToken.EndObject or JsonToken.EndArray)
+                {
                     return changed;
-                case JsonToken.StartArray when reader.Depth < MaxKeyDepth:
-                    writer.WriteStartArray();
-                    while (reader.Read() && reader.TokenType != JsonToken.EndArray)
-                    {
-                        changed |= MaskValue(reader, writer, fields);
-                    }
-                    writer.WriteEndArray();
-                    return changed;
-                case JsonToken.String:
-                    var text = (string)reader.Value!;
-                    var masked = fields.MaskNested(text);
-                    writer.WriteValue(masked);
-                    return masked != text;
-                default:
-                    writer.WriteToken(reader);
-                    return false;
+                }
             }
+            while (reader.Read());
+            throw new JsonReaderException("Unexpected end of the body");
         }
 
         /// <summary>Whether the value is <c>"***"</c> or <c>["***"]</c>; leaves the reader inside the value.</summary>
