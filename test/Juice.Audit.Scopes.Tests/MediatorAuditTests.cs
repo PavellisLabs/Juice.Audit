@@ -141,15 +141,16 @@ namespace Juice.Audit.Scopes.Tests
         }
 
         [Theory(DisplayName = "A failed result keeps its message as a 400, and only the exception's type as a 500 (W-62)")]
-        [InlineData(false, 400, "out of stock")]
-        [InlineData(true, 500, "System.InvalidOperationException")]
-        public async Task Failed_result_keeps_the_message_unless_it_is_a_server_error_Async(bool withException, int status, string msg)
+        [InlineData(Failure.Message, 400, "out of stock")]
+        [InlineData(Failure.Exception, 500, "System.InvalidOperationException")]
+        [InlineData(Failure.ExceptionAndMessage, 500, "System.InvalidOperationException")]
+        public async Task Failed_result_keeps_the_message_unless_it_is_a_server_error_Async(Failure failure, int status, string msg)
         {
             using var provider = Build(mediatorAudit: true, configure: o => o.Filter = new AuditFilterOptions(),
                 extra: services => services.AddScoped<IRequestHandler<Reject, IOperationResult>, RejectHandler>());
             using var scope = provider.CreateScope();
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new Reject(withException));
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new Reject(failure));
 
             var response = provider.Records().Should().ContainSingle().Which.AccessLog.Response!;
             response.Status.Should().Be(status);
@@ -158,14 +159,20 @@ namespace Juice.Audit.Scopes.Tests
             response.Err.Should().BeNull();
         }
 
-        public sealed record Reject(bool WithException) : MessageBase, IRequest<IOperationResult>;
+        public enum Failure { Message, Exception, ExceptionAndMessage }
+
+        public sealed record Reject(Failure Failure) : MessageBase, IRequest<IOperationResult>;
 
         private sealed class RejectHandler : IRequestHandler<Reject, IOperationResult>
         {
             public ValueTask<IOperationResult> Handle(Reject request, CancellationToken cancellationToken)
-                => ValueTask.FromResult(request.WithException
-                    ? OperationResult.Failed(new InvalidOperationException("card 4111 1111 1111 1111 declined"))
-                    : OperationResult.Failed("out of stock"));
+                => ValueTask.FromResult(request.Failure switch
+                {
+                    Failure.Message => OperationResult.Failed("out of stock"),
+                    Failure.Exception => OperationResult.Failed(new InvalidOperationException("card 4111 1111 1111 1111 declined")),
+                    // As Juice's OperationExceptionBehavior words it: the message repeats the exception's.
+                    _ => OperationResult.Failed(new InvalidOperationException("card 4111 declined"), "Failed to handle command Reject. card 4111 declined"),
+                });
         }
 
         public sealed record Ping : MessageBase, IRequest;
