@@ -71,6 +71,9 @@ namespace Juice.Audit.Scopes.Tests
             (await ReadAsync(access, WithClientRoles("juice-platform", "admin"))).Should().Be((200, "a"));
             (await ReadAsync(access, WithClientRoles("grafana", "admin"))).Status.Should().Be(403);
             (await ReadAsync(access, User(("resource_access", "not json"), ("platform_tenant", "a")))).Status.Should().Be(403);
+            // A path found only part way yields no roles, not the array it stopped at.
+            (await ReadAsync(access, User(("resource_access", """{"juice-platform":["admin"]}"""), ("platform_tenant", "a")))).Status.Should().Be(403);
+            (await ReadAsync(access, User(("resource_access", """["admin"]"""), ("platform_tenant", "a")))).Status.Should().Be(403);
         }
 
         [Fact]
@@ -100,12 +103,12 @@ namespace Juice.Audit.Scopes.Tests
         }
 
         [Fact]
-        public async Task Without_required_roles_there_is_no_role_check_but_the_tenant_check_stays()
+        public async Task Without_required_roles_nothing_is_checked_as_before()
         {
             var access = Access(a => a.RequiredRoles = []);
 
-            (await ReadAsync(access, User(("platform_tenant", "a")))).Should().Be((200, "a"));
-            (await ReadAsync(access, User())).Status.Should().Be(403);
+            (await ReadAsync(access, User())).Should().Be((200, Root));
+            (await ReadAsync(access, User(("platform_tenant", "a")), "?tenant=b")).Should().Be((200, Root));
         }
     }
 }

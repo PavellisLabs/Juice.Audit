@@ -17,7 +17,10 @@ namespace Juice.Audit.Api.Query
     /// </summary>
     internal class AuditReadAccess
     {
-        /// <summary>The caller must hold one of these roles. None: no role check (the collector warns at startup).</summary>
+        /// <summary>
+        /// The caller must hold one of these roles. None: no check at all, role or tenant, as before 10.8.0 (the collector warns at
+        /// startup; required from 11.0).
+        /// </summary>
         public string[] RequiredRoles { get; set; } = Array.Empty<string>();
 
         /// <summary>
@@ -55,14 +58,9 @@ namespace Juice.Audit.Api.Query
                 {
                     continue;
                 }
-                foreach (var name in path.Skip(1))
-                {
-                    if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out value))
-                    {
-                        break;
-                    }
-                }
-                if (value.ValueKind == JsonValueKind.Array)
+                // Every step must be found: a path ending early yields nothing, never the array it stopped at.
+                var found = path.Skip(1).All(name => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out value));
+                if (found && value.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var role in value.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.String))
                     {
@@ -87,9 +85,13 @@ namespace Juice.Audit.Api.Query
             where TBuilder : IEndpointConventionBuilder
             => builder.AddEndpointFilter(async (context, next) =>
             {
+                if (access.RequiredRoles.Length == 0)
+                {
+                    return await next(context);
+                }
                 var http = context.HttpContext;
                 var roles = access.Roles(http.User).ToHashSet(StringComparer.Ordinal);
-                if (access.RequiredRoles.Length > 0 && !access.RequiredRoles.Any(roles.Contains))
+                if (!access.RequiredRoles.Any(roles.Contains))
                 {
                     return Forbidden("The caller has no role that may read audit records.");
                 }
