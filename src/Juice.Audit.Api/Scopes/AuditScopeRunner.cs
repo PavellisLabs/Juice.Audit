@@ -20,6 +20,13 @@ namespace Juice.Audit.Api.Scopes
     /// <summary>How the work ended, as an HTTP-like status so access log filters work: 200, 400 or 500.</summary>
     public readonly record struct AuditScopeOutcome(int Status, string? Message = null, Exception? Error = null)
     {
+        /// <summary>
+        /// A 500 from an exception: the record keeps its type, never its message, which can carry input or secrets (W-62); logs and traces
+        /// keep the full error.
+        /// </summary>
+        public static AuditScopeOutcome ServerError(Exception error, string? prefix = null)
+            => new(500, prefix + error.GetType(), error);
+
         public static AuditScopeOutcome Ok => new(200);
     }
 
@@ -82,7 +89,7 @@ namespace Juice.Audit.Api.Scopes
             }
             catch (Exception ex)
             {
-                ended = new AuditScopeOutcome(500, ex.Message, ex);
+                ended = AuditScopeOutcome.ServerError(ex);
                 throw;
             }
             finally
@@ -153,9 +160,9 @@ namespace Juice.Audit.Api.Scopes
                         {
                             response.TrySetMessage(outcome.Message);
                         }
-                        if (outcome.Error != null)
+                        if (outcome.Error?.StackTrace is { } trace)
                         {
-                            response.TrySetError(outcome.Error.StackTrace ?? outcome.Error.ToString());
+                            response.TrySetError(trace);
                         }
                         response.SetResponseInfo(outcome.Status, "", (long)elapsed.TotalMilliseconds);
                     });

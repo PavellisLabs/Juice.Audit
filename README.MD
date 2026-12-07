@@ -42,7 +42,10 @@ not masked in the record's path, and JSON bodies are never read. Masking is by n
 parameter whose value contains a `?` or `#` is taken for a URL, and its query and fragment are masked one level in:
 `returnUrl=%2Fcb%3Fcode%3Dabc` is stored as `returnUrl=%2Fcb%3Fcode%3D%2A%2A%2A`. A URL nested a second level (inside
 that inner query) is not looked into. A value that is no URL may be over-masked, for example `code_challenge_method` in
-an OpenID Connect `ReturnUrl`. Exception messages are stored as thrown.
+an OpenID Connect `ReturnUrl`.
+
+An exception (a 500) is stored as its type and stack trace, never its message, which can carry input or secrets: logs and
+traces, linked by the trace id, keep the full error. A failed result without an exception (a 400) keeps its message.
 
 ### Error pages
 
