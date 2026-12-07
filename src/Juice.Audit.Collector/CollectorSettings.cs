@@ -168,7 +168,11 @@ namespace Juice.Audit.Collector.Host
         public string[] ApiKeys { get; set; } = Array.Empty<string>();
     }
 
-    internal sealed class ReadApiSettings
+    /// <summary>
+    /// The read API (<c>Collector:ReadApi</c>). Who may read (<c>RequiredRoles</c>, <c>RoleClaim</c>, <c>TenantClaim</c>,
+    /// <c>AllTenantsRoles</c>, <c>SingleTenant</c>) is <see cref="Juice.Audit.Api.Query.AuditReadAccess"/>'s (W-63).
+    /// </summary>
+    internal sealed class ReadApiSettings : Juice.Audit.Api.Query.AuditReadAccess
     {
         /// <summary>The authorization policy built from <see cref="RequiredScopes"/>.</summary>
         public const string PolicyName = "audit-readers";

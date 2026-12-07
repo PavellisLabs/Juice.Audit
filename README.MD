@@ -318,6 +318,11 @@ The image builds against the released Juice packages on nuget.org. `--build-arg 
 | `Collector:ReadApi:Enabled` | `false` | maps the read API ([Reading the records](#reading-the-records-api-and-pages)) at `Collector:ReadApi:Path` (`/api/audit`) |
 | `Collector:ReadApi:Jwt:Authority`, `Audience`, `MetadataAddress`, `RequireHttpsMetadata` | | bearer token sign-in for the read API. `Audience` is required with an `Authority`: without it a token the provider issued for any other API would read every record |
 | `Collector:ReadApi:RequiredScopes` | none | the token must also grant one of these scopes (`scope` or `scp` claim); none: any token for the audience |
+| `Collector:ReadApi:RequiredRoles` | none | the caller must hold one of these roles (`RoleClaim`). None: any signed-in caller reads, and the collector warns at startup; required from 11.0 (#48) |
+| `Collector:ReadApi:RoleClaim` | `roles` | where the roles are: a claim, or a path into a JSON claim, such as Keycloak's client roles `resource_access.<client>.roles` |
+| `Collector:ReadApi:TenantClaim` | `platform_tenant` | the claim naming the caller's tenant: the caller reads that tenant's records only, on every endpoint (a record of another tenant is 404, `tenant=` naming another is 403) |
+| `Collector:ReadApi:AllTenantsRoles` | none | a caller whose token names no tenant reads every tenant with one of these roles, and is refused (403) without one |
+| `Collector:ReadApi:SingleTenant` | `false` | one tenant in the deployment (a local console): no tenant check, the role check stays |
 | `Collector:ReadApi:AllowAnonymous` | `false` | no sign-in, only where the network already limits who can reach port 8081. An enabled read API needs this or an authority, and it can't be combined with `RequiredScopes` |
 | `Audit:Collector:*` | | the processors' options ([Options](#options)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` | , `juice-audit-collector` | exports the `Juice.Audit` meter and the request spans over OTLP |

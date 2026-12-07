@@ -5,6 +5,7 @@
 //   dotnet Juice.Audit.Collector.dll             run
 //   dotnet Juice.Audit.Collector.dll --migrate   bring the audit database to the current schema, then exit
 using Juice.EventBus.Policies;
+using Juice.Audit.Api.Query;
 using Juice.Audit.AspNetCore.Extensions;
 using Juice.Audit.Collector.Host;
 using Juice.Audit.EF;
@@ -102,6 +103,8 @@ if (settings.ReadApi.Enabled && !settings.ReadApi.AllowAnonymous)
 {
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
     {
+        // The token's own claim names (roles, resource_access, platform_tenant), as the read access settings name them.
+        o.MapInboundClaims = false;
         var jwt = settings.ReadApi.Jwt;
         o.Authority = jwt.Authority;
         o.Audience = jwt.Audience;
@@ -111,6 +114,8 @@ if (settings.ReadApi.Enabled && !settings.ReadApi.AllowAnonymous)
             o.MetadataAddress = jwt.MetadataAddress;
         }
     });
+    // Who may read, and which tenant (W-63).
+    builder.Services.AddAuditReadTenant();
 }
 else
 {
@@ -177,6 +182,10 @@ if (settings.ReadApi.Enabled)
     {
         readApi.AllowAnonymous();
     }
+    else
+    {
+        readApi.RequireReadAccess(settings.ReadApi);
+    }
     // Only on the HTTP endpoint (Kestrel:Endpoints:Http, 8081 in the image): the gRPC port is opened to the apps and
     // would otherwise serve the read API too, over HTTP/2.
     if (PortOf(builder.Configuration["Kestrel:Endpoints:Http:Url"]) is int httpPort)
@@ -199,6 +208,11 @@ if (settings.ReadApi.Enabled && PortOf(builder.Configuration["Kestrel:Endpoints:
     // to one of them.
     logger.LogWarning("The read API answers on every port the collector listens on, the gRPC port too: name its port " +
         "in Kestrel:Endpoints:Http:Url (8081 in the image), and gRPC's in Kestrel:Endpoints:Grpc:Url.");
+}
+if (settings.ReadApi.Enabled && !settings.ReadApi.AllowAnonymous && settings.ReadApi.RequiredRoles.Length == 0)
+{
+    // Required from 11.0 (Juice.Audit #48).
+    logger.LogWarning("The read API serves audit records to any signed-in caller: set Collector:ReadApi:RequiredRoles to require a role.");
 }
 if (settings.Grpc.ApiKeys.Length == 0)
 {
