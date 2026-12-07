@@ -84,6 +84,25 @@ namespace Juice.Audit.Tests
             Exporter(remote).Should().Be("GrpcAuditExporter");
         }
 
+        [Fact(DisplayName = "In-process mode masks like the collector: headers redacted, fields masked, bodies cut (#33)")]
+        public void In_process_mode_runs_the_collectors_processors()
+        {
+            static string[] Processors(IServiceCollection services)
+            {
+                using var provider = services.BuildServiceProvider();
+                return provider.GetServices<Juice.Audit.Collector.IAuditRecordProcessor>().Select(p => p.GetType().Name).ToArray();
+            }
+            IServiceCollection InProcess() => new ServiceCollection().AddLogging().ConfigureAuditDefault(
+                Settings(("ConnectionStrings:SqlServerConnection", "Server=.;Database=audit")));
+            string[] builtIns = ["HeaderRedactionProcessor", "FieldMaskingProcessor", "TruncationProcessor"];
+
+            Processors(InProcess()).Should().BeEquivalentTo(builtIns);
+            // An app that adds them itself, as the README advised before, gets each once.
+            var withCollector = InProcess();
+            withCollector.AddAuditCollector();
+            Processors(withCollector).Should().BeEquivalentTo(builtIns);
+        }
+
         [Fact(DisplayName = "AddAuditPipeline without Audit:Mode fails with the 10.7.0 message")]
         public void The_pipeline_still_requires_the_mode()
         {

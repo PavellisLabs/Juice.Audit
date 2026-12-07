@@ -173,7 +173,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// (<see cref="FieldMaskingProcessor"/>), long bodies and changes cut
         /// (<see cref="TruncationProcessor"/>), then the app's own processors, added with
         /// <see cref="AuditCollectorBuilder.AddProcessor{T}"/>. Also adds the collector's metrics.
-        /// Use with <see cref="ConfigureAuditGrpcHost"/>, or with <see cref="ConfigureAuditDefault"/> in-process.
+        /// Use with <see cref="ConfigureAuditGrpcHost"/>; <see cref="ConfigureAuditDefault"/> adds it (call it again to add processors).
         /// </summary>
         public static AuditCollectorBuilder AddAuditCollector(this IServiceCollection services,
             Action<AuditCollectorOptions>? configure = default)
@@ -221,6 +221,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Use with <c>UseAudit()</c> to enable audit for specific paths
         /// <para>In-process mode: access records are queued and written in batches to the app's audit database by a
         /// background worker (<c>Audit:Export</c> options). Requests no longer wait for the write.</para>
+        /// <para>Every record gets the collector's processing (<see cref="AddAuditCollector"/>, <c>Audit:Collector</c> options) before it is
+        /// stored: headers redacted, sensitive fields masked (nested JSON keys too), long bodies cut. Without a collector, this is the second
+        /// line behind the middleware's masking.</para>
         /// </summary>
         /// <param name="services"></param>
         /// <param name="configuration"></param>
@@ -238,6 +241,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 .AddInProcessAuditExporter()
                 .AddAuditContextAccessor()
                 .AddDataEventHandler();
+            services.AddAuditCollector();
             return services;
         }
     }
