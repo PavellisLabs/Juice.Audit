@@ -55,7 +55,7 @@ namespace Juice.Audit.Scopes.Tests
             var exporter = new ScriptedExporter { Hang = true };
             using var provider = Build(exporter);
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             var handoff = PersistAsync(provider, Access());
             handoff.IsCompleted.Should().BeTrue("queuing is an in-memory write");
@@ -86,9 +86,9 @@ namespace Juice.Audit.Scopes.Tests
                 await PersistAsync(provider, Access());
             }
 
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => exporter.Batches.Sum(b => b.Count) == 7);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             exporter.Batches.Select(b => b.Count).Should().Equal(3, 3, 1);
         }
@@ -99,14 +99,14 @@ namespace Juice.Audit.Scopes.Tests
             var exporter = new ScriptedExporter();
             using var provider = Build(exporter, o => o.MaxBatchAge = TimeSpan.FromMilliseconds(300));
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             var watch = Stopwatch.StartNew();
             await PersistAsync(provider, Access());
             await EventuallyAsync(() => exporter.Calls == 1);
 
             watch.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(250);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
         }
 
         [Fact(DisplayName = "A failed batch is retried with backoff, and the retries are counted")]
@@ -118,9 +118,9 @@ namespace Juice.Audit.Scopes.Tests
             var worker = Worker(provider);
             await PersistAsync(provider, Access());
 
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => exporter.Stored.Count == 1);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             exporter.Calls.Should().Be(3);
             meter.Sum("juice.audit.export.retries").Should().Be(2);
@@ -142,9 +142,9 @@ namespace Juice.Audit.Scopes.Tests
             await PersistAsync(provider, refused);
             await PersistAsync(provider, transient);
 
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await EventuallyAsync(() => exporter.Stored.Contains(transient.Id));
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             exporter.Batches[1].Select(i => i.AccessRecord.Id).Should().Equal(transient.Id);
             meter.Sum(Records, ("outcome", "dropped"), ("reason", "rejected")).Should().Be(1);
@@ -158,13 +158,13 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(exporter);
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
 
             await PersistAsync(provider, Access());
             await EventuallyAsync(() => meter.Sum(Records, ("outcome", "dropped")) == 1);
             await PersistAsync(provider, Access());
             await EventuallyAsync(() => exporter.Stored.Count == 1);
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             meter.Sum(Records, ("outcome", "dropped"), ("reason", "retries_exhausted")).Should().Be(1);
             exporter.Calls.Should().Be(5, "four failed attempts (one and three retries), then the next batch");
@@ -176,11 +176,11 @@ namespace Juice.Audit.Scopes.Tests
             var exporter = new ScriptedExporter();
             using var provider = Build(exporter, o => o.MaxBatchAge = TimeSpan.FromMinutes(1));
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             await PersistAsync(provider, Access());
             await PersistAsync(provider, Access());
 
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             exporter.Stored.Should().HaveCount(2);
         }
@@ -192,7 +192,7 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(exporter, o => o.ShutdownFlushTimeout = TimeSpan.FromMilliseconds(200));
             using var meter = new MeterRecorder(provider.GetRequiredService<AuditExportMetrics>().Meter);
             var worker = Worker(provider);
-            await worker.StartAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
             for (var i = 0; i < 5; i++)
             {
                 await PersistAsync(provider, Access());
@@ -200,7 +200,7 @@ namespace Juice.Audit.Scopes.Tests
             await EventuallyAsync(() => exporter.Calls > 0);
 
             var watch = Stopwatch.StartNew();
-            await worker.StopAsync(default);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
 
             watch.ElapsedMilliseconds.Should().BeLessThan(2000);
             meter.Sum(Records, ("outcome", "dropped"), ("reason", "shutdown")).Should().Be(5);
@@ -224,8 +224,8 @@ namespace Juice.Audit.Scopes.Tests
 
             meter.Sum(Records, ("outcome", "dropped"), ("reason", "queue_full")).Should().Be(3);
             var worker = Worker(provider);
-            await worker.StartAsync(default);
-            await worker.StopAsync(default);
+            await worker.StartAsync(TestContext.Current.CancellationToken);
+            await worker.StopAsync(TestContext.Current.CancellationToken);
             exporter.Stored.Should().HaveCount(2).And.Contain(first.Id);
         }
 

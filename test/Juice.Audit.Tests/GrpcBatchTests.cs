@@ -78,8 +78,8 @@ namespace Juice.Audit.Tests
             var data = Data();
             var batch = new[] { new AuditExportItem(access, new[] { data }), new AuditExportItem(Access(), Array.Empty<DataAudit>()) };
 
-            var first = await Exporter(channel).ExportAsync(batch, default);
-            var replay = await Exporter(channel).ExportAsync(batch, default);
+            var first = await Exporter(channel).ExportAsync(batch, TestContext.Current.CancellationToken);
+            var replay = await Exporter(channel).ExportAsync(batch, TestContext.Current.CancellationToken);
 
             first.Results.Should().HaveCount(3).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Stored);
             first.Results.Single(r => r.Id == data.Id).Kind.Should().Be(AuditRecordKind.Data);
@@ -100,8 +100,8 @@ namespace Juice.Audit.Tests
             var state = new GrpcExportState();
             var batch = new[] { new AuditExportItem(Access(), new[] { Data() }), new AuditExportItem(Access(), Array.Empty<DataAudit>()) };
 
-            var first = await Exporter(channel, logger, state: state).ExportAsync(batch, default);
-            var second = await Exporter(channel, logger, state: state).ExportAsync(batch, default);
+            var first = await Exporter(channel, logger, state: state).ExportAsync(batch, TestContext.Current.CancellationToken);
+            var second = await Exporter(channel, logger, state: state).ExportAsync(batch, TestContext.Current.CancellationToken);
 
             first.Results.Should().HaveCount(3).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Stored);
             second.AllStored.Should().BeTrue();
@@ -122,7 +122,7 @@ namespace Juice.Audit.Tests
 
             for (var i = 0; i < 3; i++)
             {
-                var export = () => Exporter(channel, logger, state: state).ExportAsync(batch, default);
+                var export = () => Exporter(channel, logger, state: state).ExportAsync(batch, TestContext.Current.CancellationToken);
                 (await export.Should().ThrowAsync<RpcException>()).Which.StatusCode
                     .Should().Be(StatusCode.Unauthenticated, "the worker retries it like any failed call");
             }
@@ -140,7 +140,7 @@ namespace Juice.Audit.Tests
             state.SwitchToUnary(); // as after an old instance answered Unimplemented
             var batch = new[] { new AuditExportItem(Access(), new[] { Data() }), new AuditExportItem(Access(), Array.Empty<DataAudit>()) };
 
-            var result = await Exporter(channel, logger, state: state).ExportAsync(batch, default);
+            var result = await Exporter(channel, logger, state: state).ExportAsync(batch, TestContext.Current.CancellationToken);
 
             // A collector before 10.7 may refuse after storing the data changes: as any failed call, the record sent
             // is not resent, and the rest waits for the next attempt.
@@ -159,7 +159,7 @@ namespace Juice.Audit.Tests
             state.SwitchToUnary();
             var batch = new[] { new AuditExportItem(Access(), new[] { Data() }), new AuditExportItem(Access(), Array.Empty<DataAudit>()) };
 
-            var result = await Exporter(channel, logger, state: state).ExportAsync(batch, default);
+            var result = await Exporter(channel, logger, state: state).ExportAsync(batch, TestContext.Current.CancellationToken);
 
             result.Results.Should().HaveCount(3).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Retryable,
                 "the key check refused the call before the service ran: nothing was stored");
@@ -214,7 +214,7 @@ namespace Juice.Audit.Tests
             var watch = Stopwatch.StartNew();
 
             var export = () => Exporter(channel, timeout: TimeSpan.FromMilliseconds(300))
-                .ExportAsync(new[] { new AuditExportItem(Access(), Array.Empty<DataAudit>()) }, default);
+                .ExportAsync(new[] { new AuditExportItem(Access(), Array.Empty<DataAudit>()) }, TestContext.Current.CancellationToken);
 
             // DeadlineExceeded on a real channel; the in-memory test server may report the reset differently. Either
             // way the call fails, in time, and the worker retries it.
@@ -242,7 +242,7 @@ namespace Juice.Audit.Tests
             var watch = Stopwatch.StartNew();
 
             var result = await Exporter(channel, timeout: TimeSpan.FromMilliseconds(300), state: Unary())
-                .ExportAsync(Items(5), default);
+                .ExportAsync(Items(5), TestContext.Current.CancellationToken);
 
             watch.ElapsedMilliseconds.Should().BeLessThan(3000, "one call is cut off, and no more start");
             result.Results.Select(r => r.Outcome).Should().Equal(AuditRecordOutcome.Unconfirmed,
@@ -259,7 +259,7 @@ namespace Juice.Audit.Tests
             var (app, channel) = await StartAsync(a => a.MapGrpcService<FailingOldCollector>(), s => s.AddSingleton(old));
             await using var _ = app;
 
-            var result = await Exporter(channel, state: Unary()).ExportAsync(Items(2, withData: true), default);
+            var result = await Exporter(channel, state: Unary()).ExportAsync(Items(2, withData: true), TestContext.Current.CancellationToken);
 
             result.Results.Should().HaveCount(4).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Rejected
                 && r.Reason == "String or binary data would be truncated.");
@@ -272,7 +272,7 @@ namespace Juice.Audit.Tests
             // Nothing listens on port 1.
             using var channel = GrpcChannel.ForAddress("http://127.0.0.1:1");
 
-            var result = await Exporter(channel, state: Unary()).ExportAsync(Items(3, withData: true), default);
+            var result = await Exporter(channel, state: Unary()).ExportAsync(Items(3, withData: true), TestContext.Current.CancellationToken);
 
             result.Results.Should().HaveCount(6).And.OnlyContain(r => r.Outcome == AuditRecordOutcome.Retryable);
         }
@@ -288,7 +288,7 @@ namespace Juice.Audit.Tests
             var exporter = new GrpcAuditExporter(client, Unary(), Options.Create(new AuditExportOptions()),
                 new CountingLogger());
 
-            var result = await exporter.ExportAsync(Items(3), default);
+            var result = await exporter.ExportAsync(Items(3), TestContext.Current.CancellationToken);
 
             result.Results.Select(r => r.Outcome).Should().Equal(AuditRecordOutcome.Stored,
                 AuditRecordOutcome.Unconfirmed, AuditRecordOutcome.Retryable);
@@ -305,13 +305,13 @@ namespace Juice.Audit.Tests
             var state = new GrpcExportState(TimeSpan.FromMilliseconds(300));
             var logger = new CountingLogger();
 
-            await Exporter(channel, logger, state: state).ExportAsync(Items(1), default);
+            await Exporter(channel, logger, state: state).ExportAsync(Items(1), TestContext.Current.CancellationToken);
             // The old instance is replaced, as in a rolling upgrade.
             collector.Upgraded = true;
-            await Exporter(channel, logger, state: state).ExportAsync(Items(1), default);
+            await Exporter(channel, logger, state: state).ExportAsync(Items(1), TestContext.Current.CancellationToken);
             collector.Unary.Should().Be(2, "within the window records still go one by one");
-            await Task.Delay(400);
-            var later = await Exporter(channel, logger, state: state).ExportAsync(Items(1), default);
+            await Task.Delay(400, TestContext.Current.CancellationToken);
+            var later = await Exporter(channel, logger, state: state).ExportAsync(Items(1), TestContext.Current.CancellationToken);
 
             later.AllStored.Should().BeTrue();
             collector.Batches.Should().Be(1, "LogBatch is used again");
@@ -328,7 +328,7 @@ namespace Juice.Audit.Tests
 
             // 10 records of 150 ms in a 400 ms batch: before 10.7 the call in flight at 400 ms was cut off.
             var result = await Exporter(channel, timeout: TimeSpan.FromMilliseconds(400), state: Unary())
-                .ExportAsync(Items(10), default);
+                .ExportAsync(Items(10), TestContext.Current.CancellationToken);
 
             var stored = result.Results.Count(r => r.Outcome == AuditRecordOutcome.Stored);
             stored.Should().BeInRange(2, 4);
@@ -366,7 +366,7 @@ namespace Juice.Audit.Tests
             await using var _ = app;
 
             var result = await Exporter(channel).ExportAsync(
-                new[] { new AuditExportItem(Access(), new[] { Data() }) }, default);
+                new[] { new AuditExportItem(Access(), new[] { Data() }) }, TestContext.Current.CancellationToken);
 
             result.AllStored.Should().BeTrue();
             store.AccessLogs.Should().ContainSingle("only the record sent is stored");
@@ -415,7 +415,7 @@ namespace Juice.Audit.Tests
                     "db", "dbo", "Orders", "{}", "{}", traceId, "tenant-b") })
             };
 
-            var result = await Exporter(channel).ExportAsync(batch, default);
+            var result = await Exporter(channel).ExportAsync(batch, TestContext.Current.CancellationToken);
 
             result.AllStored.Should().BeTrue(result.ToOperationResult().ToString());
             async Task<(string?[] Access, string?[] Data)> ReadAsync(string? tenant)

@@ -24,7 +24,7 @@ namespace Juice.Audit.Scopes.Tests
             using var job = new Activity("job").SetIdFormat(ActivityIdFormat.W3C).Start();
             using var scope = provider.CreateScope();
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder());
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder(), TestContext.Current.CancellationToken);
 
             var saved = provider.Records().Should().ContainSingle().Subject;
             saved.AccessLog.TraceId.Should().Be(job.TraceId.ToHexString());
@@ -41,8 +41,8 @@ namespace Juice.Audit.Scopes.Tests
             using var scope = provider.CreateScope();
             var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
 
-            await mediator.Send(new ChangeOrder());
-            await mediator.Send(new ChangeOrder());
+            await mediator.Send(new ChangeOrder(), TestContext.Current.CancellationToken);
+            await mediator.Send(new ChangeOrder(), TestContext.Current.CancellationToken);
 
             var records = provider.Records();
             records.Should().HaveCount(2);
@@ -58,7 +58,7 @@ namespace Juice.Audit.Scopes.Tests
             var accessor = scope.ServiceProvider.GetRequiredService<IAuditContextAccessor>();
             accessor.Init("orders_pay", "alice");
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder());
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder(), TestContext.Current.CancellationToken);
 
             provider.Records().Should().BeEmpty();
             accessor.AuditContext.AuditEntries.Should().ContainSingle();
@@ -72,7 +72,7 @@ namespace Juice.Audit.Scopes.Tests
             var accessor = scope.ServiceProvider.GetRequiredService<IAuditContextAccessor>();
             accessor.Init("orders_pay", "alice");
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder());
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangeOrder(), TestContext.Current.CancellationToken);
 
             accessor.AuditContext.AuditEntries.Should().ContainSingle().Which.User.Should().Be("alice");
         }
@@ -99,7 +99,7 @@ namespace Juice.Audit.Scopes.Tests
             using var provider = Build(mediatorAudit: true);
             using var scope = provider.CreateScope();
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Publish(new OrderShipped());
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Publish(new OrderShipped(), TestContext.Current.CancellationToken);
 
             var saved = provider.Records().Should().ContainSingle().Subject;
             saved.AccessLog.Request!.Method.Should().Be(AuditScopeMethods.Notification);
@@ -133,9 +133,9 @@ namespace Juice.Audit.Scopes.Tests
             using var scope = provider.CreateScope();
             var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
 
-            await mediator.Send(new SaveAuditBatchCommand(Array.Empty<AuditBatchItem>()));
-            await mediator.Send(new SaveAuditInfoCommand(new AccessLog("a", "u"), Array.Empty<DataAudit>()));
-            await mediator.Send(new Ping());
+            await mediator.Send(new SaveAuditBatchCommand(Array.Empty<AuditBatchItem>()), TestContext.Current.CancellationToken);
+            await mediator.Send(new SaveAuditInfoCommand(new AccessLog("a", "u"), Array.Empty<DataAudit>()), TestContext.Current.CancellationToken);
+            await mediator.Send(new Ping(), TestContext.Current.CancellationToken);
 
             provider.Records().Should().ContainSingle().Which.AccessLog.Request!.Path.Should().Be(nameof(Ping));
         }
@@ -150,7 +150,7 @@ namespace Juice.Audit.Scopes.Tests
                 extra: services => services.AddScoped<IRequestHandler<Reject, IOperationResult>, RejectHandler>());
             using var scope = provider.CreateScope();
 
-            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new Reject(failure));
+            await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new Reject(failure), TestContext.Current.CancellationToken);
 
             var response = provider.Records().Should().ContainSingle().Which.AccessLog.Response!;
             response.Status.Should().Be(status);

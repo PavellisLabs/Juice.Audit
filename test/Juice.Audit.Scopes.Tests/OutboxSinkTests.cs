@@ -312,7 +312,7 @@ namespace Juice.Audit.Scopes.Tests
             using var app = _db.BuildApp(mediatorAudit: false);
             using (var scope = app.CreateScope())
             {
-                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2));
+                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2), TestContext.Current.CancellationToken);
             }
 
             _db.OutboxEvents().Should().ContainSingle().Which.Entries.Should().HaveCount(2);
@@ -326,7 +326,7 @@ namespace Juice.Audit.Scopes.Tests
             using var meter = ListenTo(app);
             using (var scope = app.CreateScope())
             {
-                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2));
+                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2), TestContext.Current.CancellationToken);
             }
 
             _db.OutboxEvents().Should().BeEmpty();
@@ -340,7 +340,7 @@ namespace Juice.Audit.Scopes.Tests
             using var app = _db.BuildApp(configure: o => o.RequireScope = true, mediatorAudit: false);
             using (var scope = app.CreateScope())
             {
-                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2));
+                await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new PlaceOrders(2), TestContext.Current.CancellationToken);
             }
 
             _db.OutboxEvents().Should().BeEmpty();

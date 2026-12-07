@@ -126,12 +126,12 @@ namespace Juice.Audit.Scopes.Tests
             app.MapPost("/reset/{token}", (string token) => Results.NotFound());
             app.MapMethods("/error", new[] { "POST" }, () => "error");
             app.MapMethods("/error/{status}", new[] { "POST" }, (string status) => "error");
-            await app.StartAsync();
+            await app.StartAsync(TestContext.Current.CancellationToken);
 
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
-            (await client.PostAsync("/boom/abc111?code=s", null)).StatusCode.Should().Be(System.Net.HttpStatusCode.InternalServerError);
-            (await client.PostAsync("/reset/abc222?code=s", null)).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
-            for (var i = 0; i < 100 && app.Services.Records().Count < 2; i++) { await Task.Delay(20); }
+            (await client.PostAsync("/boom/abc111?code=s", null, TestContext.Current.CancellationToken)).StatusCode.Should().Be(System.Net.HttpStatusCode.InternalServerError);
+            (await client.PostAsync("/reset/abc222?code=s", null, TestContext.Current.CancellationToken)).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+            for (var i = 0; i < 100 && app.Services.Records().Count < 2; i++) { await Task.Delay(20, TestContext.Current.CancellationToken); }
 
             var logs = app.Services.Records().Select(r => r.AccessLog).ToList();
             logs.Select(l => l.Request!.Path.ToString()).Should().BeEquivalentTo("/boom/***", "/reset/***");
