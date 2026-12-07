@@ -7,6 +7,7 @@ using Juice.Domain.Events;
 using Juice.EF;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection
 {
@@ -173,14 +174,12 @@ namespace Microsoft.Extensions.DependencyInjection
         /// (<see cref="FieldMaskingProcessor"/>), long bodies and changes cut
         /// (<see cref="TruncationProcessor"/>), then the app's own processors, added with
         /// <see cref="AuditCollectorBuilder.AddProcessor{T}"/>. Also adds the collector's metrics.
-        /// Use with <see cref="ConfigureAuditGrpcHost"/>; <see cref="ConfigureAuditDefault"/> adds it (call it again to add processors).
+        /// Use with <see cref="ConfigureAuditGrpcHost"/>, or with <see cref="ConfigureAuditDefault"/> in-process (which redacts headers only).
         /// </summary>
         public static AuditCollectorBuilder AddAuditCollector(this IServiceCollection services,
             Action<AuditCollectorOptions>? configure = default)
         {
-            services.AddOptions<AuditCollectorOptions>()
-                .Configure<IServiceProvider>((options, sp) =>
-                    sp.GetService<IConfiguration>()?.GetSection("Audit:Collector").Bind(options));
+            services.AddAuditCollectorOptions();
             if (configure != null)
             {
                 services.Configure(configure);
@@ -190,6 +189,24 @@ namespace Microsoft.Extensions.DependencyInjection
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuditRecordProcessor, TruncationProcessor>());
             services.AddAuditCollectorMetrics();
             return new AuditCollectorBuilder(services);
+        }
+
+        /// <summary>
+        /// Binds <c>Audit:Collector</c> once, however often it's asked for, so options set in code after it aren't bound over again.
+        /// </summary>
+        private static void AddAuditCollectorOptions(this IServiceCollection services)
+        {
+            services.AddOptions();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<AuditCollectorOptions>, BindAuditCollectorOptions>());
+        }
+
+        private sealed class BindAuditCollectorOptions : IConfigureOptions<AuditCollectorOptions>
+        {
+            private readonly IConfiguration? _configuration;
+
+            public BindAuditCollectorOptions(IServiceProvider services) => _configuration = services.GetService<IConfiguration>();
+
+            public void Configure(AuditCollectorOptions options) => _configuration?.GetSection("Audit:Collector").Bind(options);
         }
 
         /// <summary>
@@ -221,9 +238,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Use with <c>UseAudit()</c> to enable audit for specific paths
         /// <para>In-process mode: access records are queued and written in batches to the app's audit database by a
         /// background worker (<c>Audit:Export</c> options). Requests no longer wait for the write.</para>
-        /// <para>Every record gets the collector's processing (<see cref="AddAuditCollector"/>, <c>Audit:Collector</c> options) before it is
-        /// stored: headers redacted, sensitive fields masked (nested JSON keys too), long bodies cut. Without a collector, this is the second
-        /// line behind the middleware's masking.</para>
+        /// <para>The configured headers are redacted before a record is stored (<see cref="HeaderRedactionProcessor"/>,
+        /// <c>Audit:Collector:RedactHeaders</c>), as a collector does: the middleware stores the headers it's told to as they are. Fields need
+        /// no second line here: the middleware masks every one it records, with the app's own exemptions.</para>
         /// </summary>
         /// <param name="services"></param>
         /// <param name="configuration"></param>
@@ -241,7 +258,8 @@ namespace Microsoft.Extensions.DependencyInjection
                 .AddInProcessAuditExporter()
                 .AddAuditContextAccessor()
                 .AddDataEventHandler();
-            services.AddAuditCollector();
+            services.AddAuditCollectorOptions();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuditRecordProcessor, HeaderRedactionProcessor>());
             return services;
         }
     }

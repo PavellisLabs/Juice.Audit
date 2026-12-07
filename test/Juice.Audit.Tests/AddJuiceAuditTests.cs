@@ -1,5 +1,7 @@
 using FluentAssertions;
 using Grpc.Net.ClientFactory;
+using Juice.Audit.Collector;
+using Juice.Audit.Domain.AccessLogAggregate;
 using Juice.Audit.Export;
 using Microsoft.Extensions.Options;
 using Juice.Audit.Tests.Host.Sample;
@@ -84,23 +86,38 @@ namespace Juice.Audit.Tests
             Exporter(remote).Should().Be("GrpcAuditExporter");
         }
 
-        [Fact(DisplayName = "In-process mode masks like the collector: headers redacted, fields masked, bodies cut (#33)")]
-        public void In_process_mode_runs_the_collectors_processors()
+        [Fact(DisplayName = "In-process mode redacts the configured headers before storing, and leaves fields to UseAudit() (#33)")]
+        public async Task In_process_mode_redacts_headers()
         {
-            static string[] Processors(IServiceCollection services)
-            {
-                using var provider = services.BuildServiceProvider();
-                return provider.GetServices<Juice.Audit.Collector.IAuditRecordProcessor>().Select(p => p.GetType().Name).ToArray();
-            }
-            IServiceCollection InProcess() => new ServiceCollection().AddLogging().ConfigureAuditDefault(
-                Settings(("ConnectionStrings:SqlServerConnection", "Server=.;Database=audit")));
-            string[] builtIns = ["HeaderRedactionProcessor", "FieldMaskingProcessor", "TruncationProcessor"];
+            var settings = Settings(("ConnectionStrings:SqlServerConnection", "Server=.;Database=audit"),
+                ("Audit:Collector:RedactHeaders:4", "X-Tenant-Key"));
+            var services = new ServiceCollection().AddLogging().AddSingleton(settings).ConfigureAuditDefault(settings);
+            using var provider = services.BuildServiceProvider();
+            var processors = provider.GetServices<IAuditRecordProcessor>().ToArray();
+            var access = new AccessLog("action", "user");
+            access.SetRequestInfo(new RequestInfo("GET", "/orders", null, "?productCode=A1",
+                """{"Authorization":["Bearer abc"],"X-Tenant-Key":["k"]}""", "https", null, "trace", "localhost"));
 
-            Processors(InProcess()).Should().BeEquivalentTo(builtIns);
-            // An app that adds them itself, as the README advised before, gets each once.
-            var withCollector = InProcess();
-            withCollector.AddAuditCollector();
-            Processors(withCollector).Should().BeEquivalentTo(builtIns);
+            await processors.Single().ProcessAsync(new AuditRecordEnvelope(access), default);
+
+            processors.Single().Should().BeOfType<HeaderRedactionProcessor>();
+            access.Request!.Headers.Should().NotContain("Bearer abc").And.NotContain("\"k\"");
+            access.Request.Query.Should().Be("?productCode=A1", "an app's UnmaskFields(...) exemptions hold");
+        }
+
+        [Fact(DisplayName = "AddAuditCollector beside in-process mode adds each processor once and binds its options once")]
+        public void A_collector_beside_in_process_mode_is_added_once()
+        {
+            var settings = Settings(("ConnectionStrings:SqlServerConnection", "Server=.;Database=audit"),
+                ("Audit:Collector:RedactHeaders:4", "X-Tenant-Key"));
+            var services = new ServiceCollection().AddLogging().AddSingleton(settings).ConfigureAuditDefault(settings);
+            services.AddAuditCollector();
+            using var provider = services.BuildServiceProvider();
+
+            provider.GetServices<IAuditRecordProcessor>().Select(p => p.GetType().Name).Should().BeEquivalentTo(
+                "HeaderRedactionProcessor", "FieldMaskingProcessor", "TruncationProcessor");
+            provider.GetRequiredService<IOptions<AuditCollectorOptions>>().Value.RedactHeaders
+                .Should().OnlyHaveUniqueItems().And.Contain("X-Tenant-Key");
         }
 
         [Fact(DisplayName = "AddAuditPipeline without Audit:Mode fails with the 10.7.0 message")]
