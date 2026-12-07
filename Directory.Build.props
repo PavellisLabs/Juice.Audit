@@ -11,7 +11,7 @@
     <PackageIconUrl>https://avatars.githubusercontent.com/u/107674950</PackageIconUrl>
     <RepositoryUrl>https://github.com/PavellisLabs/Juice.Audit</RepositoryUrl>
 
-    <VersionPrefix>10.7.6</VersionPrefix>
+    <VersionPrefix>10.8.1</VersionPrefix>
     <VersionSuffix>local.$([System.DateTime]::Now.ToString(`yyyyMMdd`)).1</VersionSuffix>
   </PropertyGroup>
 
