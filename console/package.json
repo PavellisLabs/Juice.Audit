@@ -18,7 +18,7 @@
     "@angular/material": "22.2.5",
     "@angular/platform-browser": "^22.0.0",
     "@angular/router": "^22.0.0",
-    "@juice-js/core": "^2.0.1",
+    "@juice-js/core": "^3.0.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },
