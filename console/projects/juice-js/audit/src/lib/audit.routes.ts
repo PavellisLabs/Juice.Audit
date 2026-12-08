@@ -27,8 +27,8 @@ export function auditMenus(basePath = '/', order = 1): Menus {
   const base = normalizeBasePath(basePath);
   const link = (path: string) => (base === '/' ? `/${path}` : path ? `${base}/${path}` : base);
   return [
-    { id: 'audit-overview', label: 'Audit', icon: 'policy', routerLink: link('') },
+    { id: 'audit-overview', label: 'Audit', icon: 'security', routerLink: link('') },
     { id: 'audit-access-logs', label: 'Access records', icon: 'manage_search', routerLink: link('access-logs') },
-    { id: 'audit-data-changes', label: 'Data changes', icon: 'difference', routerLink: link('data-changes') },
+    { id: 'audit-data-changes', label: 'Data changes', icon: 'edit_note', routerLink: link('data-changes') },
   ].map((menu, index) => ({ ...menu, order: order + index }));
 }
