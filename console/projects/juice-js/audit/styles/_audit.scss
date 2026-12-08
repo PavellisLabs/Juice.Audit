@@ -90,18 +90,35 @@
   .ja-notice { padding: 8px 12px; border-left: 3px solid var(--ja-warn); background: var(--ja-warn-bg); font-size: 13px; }
   .ja-more { display: flex; align-items: center; gap: 12px; padding: 8px 0; font-size: 13px; }
 
-  .ja-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 0 12px; border-bottom: 1px solid var(--ja-border); margin-bottom: 12px; }
+  // The page header: its own content left, the shared scope (window, Reset, trace lookup) as one group right, on its own rows when narrow.
+  .ja-context { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 4px 0 12px;
+    border-bottom: 1px solid var(--ja-border); margin-bottom: 12px; }
+  .ja-context-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+  .ja-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto;
+    .ja-scope-range { width: auto; min-width: 150px; max-width: 16rem; }
+    .mat-mdc-form-field-icon-prefix mat-icon { color: var(--ja-muted); font-size: 18px; height: 18px; width: 18px; padding: 0 4px 0 8px; } }
   .ja-h-id { font-size: 15px; font-weight: 400; word-break: break-all; }
   .ja-crumb { color: var(--ja-muted); }
   .ja-field-xs { width: 130px; }
   .ja-field-sm { width: 170px; }
   .ja-lookup { display: flex; align-items: center; gap: 4px; border: 1px solid var(--ja-border); border-radius: 6px; padding: 2px 8px; background: var(--ja-surface);
-    input { border: 0; outline: 0; background: transparent; color: inherit; width: 260px; font: inherit; padding: 6px 0; }
+    input { border: 0; outline: 0; background: transparent; color: inherit; width: 140px; font: inherit; padding: 10px 0; transition: width .15s; }
+    input:focus, input:not(:placeholder-shown) { width: 260px; }
     mat-icon { color: var(--ja-muted); font-size: 18px; height: 18px; width: 18px; } }
   // The filters, the context bar and every other field the pages size label each field. An app theme denser than -1 hides a fill field's label (and
   // these fields have no placeholder to fall back on), so keep them at -1 whatever the app's density.
-  .ja-context, .ja-filter-form, mat-form-field[class*='ja-field-'] { @include mat.form-field-density(-1); }
-  .ja-filter-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .ja-context, .ja-ft, .ja-ft-more, mat-form-field[class*='ja-field-'] { @include mat.form-field-density(-1); }
+
+  // A list page's filters: the main search widest, inline filters, "More filters" opening a row under it, then the active filters as chips.
+  .ja-ft { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .ja-ft-search { flex: 1 1 240px; max-width: 420px; mat-form-field { width: 100%; } }
+  .ja-ft-count { color: var(--ja-muted); }
+  .ja-ft-more { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; margin-bottom: 8px; border-top: 1px dashed var(--ja-border); }
+  .ja-ft-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+  .ja-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 14px; font-size: 12px;
+    background: var(--ja-bg); border: 1px solid var(--ja-border);
+    button { border: 0; background: transparent; color: var(--ja-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 6px; border-radius: 10px; }
+    button:hover, button:focus-visible { color: var(--ja-text); background: var(--ja-surface); } }
 
   .ja-card { display: block; background: var(--ja-surface); border: 1px solid var(--ja-border); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
   .ja-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -143,7 +160,8 @@
 
   @media (max-width: 700px) {
     .ja-grid-2, .ja-grid-3 { grid-template-columns: 1fr; }
-    .ja-lookup input { width: 160px; }
+    .ja-scope { margin-left: 0; width: 100%; }
+    .ja-lookup { flex: 1; input, input:focus, input:not(:placeholder-shown) { width: 100%; } }
   }
 }
 
