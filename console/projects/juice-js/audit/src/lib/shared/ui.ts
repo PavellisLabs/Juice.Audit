@@ -1,6 +1,8 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import { Router, RouterLink } from '@angular/router';
@@ -10,30 +12,32 @@ import { AuditLinkPipe, AuditLinks } from '../core/options';
 import { DurationPipe, KeysPipe, actionClass, formatBytes, formatValue, statusClass, truncatedChange } from './format';
 
 /**
- * The bar on top of every page: its title, the time window, and a lookup that opens everything audited under a trace
- * id.
+ * The header of every page (page composition): its own content (crumbs, title) on the left, and the scope every page shares as one compact
+ * group on the right: the time window, Reset when it isn't the default, and the lookup that opens everything audited under a trace id.
  */
 @Component({
   selector: 'ja-context-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MatSelectModule, MatIconModule],
+  imports: [FormsModule, MatButtonModule, MatSelectModule, MatIconModule],
   template: `
     <div class="ja-context">
-      <ng-content />
-      <span class="ja-spacer"></span>
-      @if (showRange()) {
-        <mat-form-field subscriptSizing="dynamic" class="ja-field-sm">
-          <mat-label>Time range</mat-label>
-          <mat-select [value]="ctx.range()" (valueChange)="ctx.set({ range: $event })">
-            @for (r of ranges; track r) { <mat-option [value]="r">Last {{ r }}</mat-option> }
-            @if (ctx.range() === 'custom') { <mat-option value="custom" disabled>Custom window</mat-option> }
-          </mat-select>
-        </mat-form-field>
-      }
-      <form class="ja-lookup" (ngSubmit)="lookup()">
-        <mat-icon>search</mat-icon>
-        <input name="trace" [(ngModel)]="trace" placeholder="Trace ID" aria-label="Open the audit records of a trace">
-      </form>
+      <div class="ja-context-main"><ng-content /></div>
+      <div class="ja-scope" role="group" aria-label="Scope">
+        @if (showRange()) {
+          <mat-form-field subscriptSizing="dynamic" class="ja-scope-range">
+            <mat-icon matPrefix>schedule</mat-icon>
+            <mat-select aria-label="Time range" [value]="ctx.range()" (valueChange)="ctx.set({ range: $event })">
+              @for (r of ranges; track r) { <mat-option [value]="r">Last {{ r }}</mat-option> }
+              @if (ctx.range() === 'custom') { <mat-option value="custom" disabled>Custom window</mat-option> }
+            </mat-select>
+          </mat-form-field>
+          @if (ctx.range() !== ctx.defaultRange) { <button mat-button type="button" (click)="ctx.set({ range: ctx.defaultRange })">Reset</button> }
+        }
+        <form class="ja-lookup" (ngSubmit)="lookup()">
+          <mat-icon>search</mat-icon>
+          <input name="trace" [(ngModel)]="trace" placeholder="Trace ID" aria-label="Open the audit records of a trace">
+        </form>
+      </div>
     </div>`,
 })
 export class AuditContextBar {
@@ -49,6 +53,56 @@ export class AuditContextBar {
     const id = this.trace.trim();
     if (id) void this.router.navigate(this.links.to('traces', id), { queryParams: this.ctx.keep() });
   }
+}
+
+/** An active filter, as a removable chip. */
+export interface FilterChip { key: string; label: string }
+
+/**
+ * A list page's filters (page composition): the main search first and widest, a few filters inline, the rest under "More filters" (a row
+ * under the toolbar; the button counts those set), and every active filter as a chip that removes it, with Clear all. The page applies a
+ * change as it happens (no Search button) and keeps every filter in the URL.
+ *
+ *     <ja-filter-toolbar label="Filter access records" [more]="more" [moreCount]="n" [chips]="chips()" (remove)="…" (clear)="…">
+ *       <mat-form-field jaFilterSearch>…</mat-form-field>   the main search
+ *       <mat-form-field>…</mat-form-field>                  inline filters
+ *     </ja-filter-toolbar>
+ *     <ng-template #more>…fields…</ng-template>
+ */
+@Component({
+  selector: 'ja-filter-toolbar',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MatButtonModule, NgTemplateOutlet],
+  template: `
+    <div class="ja-ft" role="search" [attr.aria-label]="label()">
+      <div class="ja-ft-search"><ng-content select="[jaFilterSearch]" /></div>
+      <ng-content />
+      @if (more()) {
+        <button mat-button type="button" aria-controls="ja-ft-more" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+          {{ open() ? 'Fewer filters' : 'More filters' }}@if (moreCount() && !open()) {<span class="ja-ft-count"> · {{ moreCount() }}</span>}</button>
+      }
+    </div>
+    @if (open() && more(); as panel) { <div class="ja-ft-more" id="ja-ft-more"><ng-container [ngTemplateOutlet]="panel" /></div> }
+    @if (chips().length) {
+      <div class="ja-ft-chips">
+        @for (c of chips(); track c.key) {
+          <span class="ja-chip">{{ c.label }}<button type="button" [attr.aria-label]="'Remove ' + c.label" (click)="remove.emit(c)">×</button></span>
+        }
+        <button mat-button type="button" (click)="clear.emit()">Clear all</button>
+      </div>
+    }`,
+})
+export class FilterToolbar {
+  /** The search landmark's name, e.g. "Filter access records". */
+  readonly label = input.required<string>();
+  /** The fields under "More filters"; none: no button. */
+  readonly more = input<TemplateRef<unknown> | null>(null);
+  /** How many of those are set, shown on the button. */
+  readonly moreCount = input(0);
+  readonly chips = input<FilterChip[]>([]);
+  readonly remove = output<FilterChip>();
+  readonly clear = output<void>();
+  protected readonly open = signal(false);
 }
 
 /** An HTTP status (or the outcome of a message or job) as a badge. */

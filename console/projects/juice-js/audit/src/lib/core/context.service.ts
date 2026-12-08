@@ -22,9 +22,12 @@ export class AuditContextService {
     map(() => this.leaf().snapshot.queryParams),
   ), { initialValue: {} as Params });
 
+  /** The window a page opens with. */
+  readonly defaultRange = '24h';
+
   readonly range = computed(() => {
     const p = this.params();
-    return p['from'] && p['to'] ? 'custom' : ((p['range'] as string | undefined) ?? '24h');
+    return p['from'] && p['to'] ? 'custom' : ((p['range'] as string | undefined) ?? this.defaultRange);
   });
   readonly absolute = computed(() => {
     const p = this.params();
