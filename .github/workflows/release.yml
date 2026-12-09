@@ -83,6 +83,12 @@ jobs:
       - run: dotnet build --no-restore --configuration Release -p:Version=$VERSION
       - run: dotnet test --no-build --configuration Release
       - run: dotnet pack --no-build --configuration Release -p:Version=$VERSION -p:PackageOutputPath=$GITHUB_WORKSPACE/packages
+      # A stable release depends on no prerelease (#64): checked in what ships, since the versions are MSBuild properties.
+      - name: No prerelease dependency
+        if: ${{ !contains(env.VERSION, '-') }}
+        run: |
+          bad=$(for p in packages/*.nupkg; do unzip -p "$p" '*.nuspec' | grep -o '<dependency id="[^"]*" version="[^"]*-[^"]*"' | sed "s|^|${p##*/}: |"; done | sort -u)
+          [[ -z "$bad" ]] || { echo "::error::A stable release depends on prereleases:"; echo "$bad"; exit 1; }
       - name: NuGet login
         id: login
         uses: NuGet/login@v1
@@ -112,6 +118,16 @@ jobs:
           cache: npm
           cache-dependency-path: console/package-lock.json
       - run: npm ci
+      # A stable release depends on no prerelease (#64): the resolved @juice-js packages and the library's own @juice-js ranges.
+      - name: No prerelease dependency
+        if: ${{ !contains(env.VERSION, '-') }}
+        run: |
+          node -e '
+            const lock = require("./package-lock.json").packages, lib = require("./projects/juice-js/audit/package.json");
+            const bad = [
+              ...Object.entries(lock).filter(([k, v]) => k.startsWith("node_modules/@juice-js/") && v.version.includes("-")).map(([k, v]) => `${k} ${v.version}`),
+              ...Object.entries({ ...lib.dependencies, ...lib.peerDependencies }).filter(([k, v]) => k.startsWith("@juice-js/") && /\d-/.test(v)).map(([k, v]) => `${k} "${v}"`)];
+            if (bad.length) { console.log(`::error::A stable release depends on prereleases: ${bad.join(", ")}`); process.exit(1); }'
       - run: npm run build:lib
       - name: Publish ${{ env.VERSION }}
         working-directory: console/dist/juice-js/audit
