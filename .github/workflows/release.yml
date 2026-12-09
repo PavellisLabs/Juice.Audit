@@ -64,7 +64,7 @@ jobs:
     if: needs.check.outputs.package == 'api'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write   # attaches the resolved versions to the release
       id-token: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -89,6 +89,15 @@ jobs:
         run: |
           bad=$(for p in packages/*.nupkg; do unzip -p "$p" '*.nuspec' | grep -o '<dependency id="[^"]*" version="[^"]*-[^"]*"' | sed "s|^|${p##*/}: |"; done | sort -u)
           [[ -z "$bad" ]] || { echo "::error::A stable release depends on prereleases:"; echo "$bad"; exit 1; }
+      # Its floats (10.15.*) are not in the repo, so a stable release records what they resolved to (W-34, 10 Dec 2026).
+      - name: Record the resolved versions
+        if: ${{ !contains(env.VERSION, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for p in src/*/*.csproj; do grep -q '<IsPackable>false' "$p" || dotnet list "$p" package --include-transitive; done > resolved-versions.txt
+          gh release upload "$TAG" resolved-versions.txt --clobber
       - name: NuGet login
         id: login
         uses: NuGet/login@v1
