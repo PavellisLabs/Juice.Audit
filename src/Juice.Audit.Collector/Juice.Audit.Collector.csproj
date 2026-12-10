@@ -23,6 +23,8 @@
     <PackageReference Include="Juice.EventBus.RabbitMQ" Version="$(JuiceMessagingVersion)" />
     <PackageReference Include="Juice.Messaging.Idempotency.Caching" Version="$(JuiceMessagingVersion)" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <!-- CVE-2026-128145: JwtBearer pulls 10.0.2 through Microsoft.IdentityModel.Tokens; 10.0.16 is the fix. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.19.1" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.19.1" />
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.19.0" />

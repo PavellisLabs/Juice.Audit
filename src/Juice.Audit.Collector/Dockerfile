@@ -38,7 +38,7 @@ COPY src/ src/
 RUN dotnet publish src/Juice.Audit.Collector/Juice.Audit.Collector.csproj -c Release --no-restore \
       $(cat /tmp/props) -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.9-alpine3.24
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-alpine3.24
 # icu-libs: culture-aware text in the records; krb5-libs: Npgsql probes for GSSAPI at start and logs an error without it.
 RUN apk add --no-cache icu-libs krb5-libs
 # gRPC on 8080, HTTP/2 only: without TLS a client can't negotiate HTTP/2, so the port speaks nothing else.
