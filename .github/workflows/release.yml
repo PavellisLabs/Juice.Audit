@@ -96,7 +96,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          for p in src/*/*.csproj; do grep -q '<IsPackable>false' "$p" || dotnet list "$p" package --include-transitive; done > resolved-versions.txt
+          # Every shipped project, the collector image's too. SolutionDir as the solution build sets it: without it the obj path is /build/obj, which the runner can't write.
+          for p in src/*/*.csproj; do SolutionDir="$PWD/" dotnet list "$p" package --include-transitive; done > resolved-versions.txt
           gh release upload "$TAG" resolved-versions.txt --clobber
       - name: NuGet login
         id: login
