@@ -13,6 +13,30 @@ namespace Microsoft.Extensions.DependencyInjection
 {
     public static class AuditEFServiceCollectionExtensions
     {
+        /// <summary>
+        /// GSS encryption off unless the connection string sets it. Npgsql's default (Prefer) asks the native GSSAPI library for a Kerberos
+        /// context on every new physical connection, and that call has crashed .NET hosts with SIGSEGV on Alpine with krb5-libs, which the
+        /// collector image installs (#71). Npgsql 10 added the probe. Kerberos authentication, if the server asks for it, is unaffected.
+        /// </summary>
+        internal static string? WithoutGssProbe(string? connectionString)
+        {
+#if NET10_0_OR_GREATER
+            if (string.IsNullOrEmpty(connectionString))
+            {
+                return connectionString;
+            }
+            var given = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+            if (given.Keys.Cast<string>().Any(k => k.Replace(" ", "").Equals("GssEncryptionMode", StringComparison.OrdinalIgnoreCase)))
+            {
+                return connectionString;
+            }
+            return new Npgsql.NpgsqlConnectionStringBuilder(connectionString) { GssEncryptionMode = Npgsql.GssEncryptionMode.Disable }.ConnectionString;
+#else
+            // Npgsql before 10 has no GSS encryption, and so no probe.
+            return connectionString;
+#endif
+        }
+
         public static IServiceCollection AddAuditDbContext(this IServiceCollection services, IConfiguration configuration,
             Action<DbOptions>? configureOptions = default)
         {
@@ -41,7 +65,7 @@ namespace Microsoft.Extensions.DependencyInjection
                     case "PostgreSQL":
                         AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
                         options.UseNpgsql(
-                           configuration.GetConnectionString(connectionName),
+                           WithoutGssProbe(configuration.GetConnectionString(connectionName)),
                             x =>
                             {
                                 x.MigrationsHistoryTable("__EFAuditMigrationsHistory", schema);
