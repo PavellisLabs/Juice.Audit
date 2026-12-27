@@ -28,10 +28,14 @@ services:
       - "127.0.0.1:${AUDIT_RABBITMQ_PORT:-5682}:5672"
       - "127.0.0.1:${AUDIT_RABBITMQ_UI_PORT:-15682}:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 3s
+      # Each check boots an Erlang VM for about a second on several cores: every 2 s while the broker starts, then every 30 s. It runs as root, so it
+      # waits for the broker's own Erlang cookie: a check that ran first would create it owned by root, and the broker could not read it.
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q ping"]
+      start_period: 90s
+      start_interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 30
+      retries: 3
 
   collector:
     build:
